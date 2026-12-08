@@ -9,7 +9,7 @@ export const ARENA_LEAD_IN = 5;
 const AWAY_MS = 3500;
 const SHARED_EVENTS = new Set([
   'use', 'swap', 'pulse', 'explode', 'blocked', 'arenaHit', 'ko', 'respawn',
-  'repair', 'bump', 'box', 'item', 'driftBoost',
+  'repair', 'bump', 'box', 'item', 'driftBoost', 'dash', 'crown', 'crownDrop',
 ]);
 
 const ARENA_BOTS = [
@@ -21,7 +21,7 @@ const ARENA_BOTS = [
 ];
 
 export class ArenaSession {
-  constructor({ arenaId, players, bots, weather = 'auto', seed, now }) {
+  constructor({ arenaId, arenaRule = 'deathmatch', players, bots, weather = 'auto', seed, now }) {
     this.arena = ARENAS.find((a) => a.id === arenaId) ?? ARENAS[0];
     this.weatherChoice = weather;
     const level = bots === 'none' ? null : bots;
@@ -30,7 +30,7 @@ export class ArenaSession {
       ...fill.map((b) => ({ ...b, level, human: false, player: null, custom: null })),
       ...players.map((p) => ({ name: p.name, kart: p.arenaKart ?? 'juggernaut', flag: p.flag, custom: p.custom ?? null, human: true, player: p.id })),
     ];
-    this.match = createArenaMatch(this.arena, { drivers: this.drivers, timeLimit: ARENA_TIME, koLimit: ARENA_KO_LIMIT, seed, weather });
+    this.match = createArenaMatch(this.arena, { drivers: this.drivers, rule: arenaRule, timeLimit: ARENA_TIME, koLimit: ARENA_KO_LIMIT, seed, weather });
     this.match.countdown = ARENA_LEAD_IN;
     this.seats = new Map();
     this.match.racers.forEach((racer, i) => {
@@ -50,6 +50,7 @@ export class ArenaSession {
   info(playerId) {
     return {
       mode: 'arena',
+      arenaRule: this.match.rule,
       track: this.arena.id,
       weather: this.weatherChoice,
       timeLimit: ARENA_TIME,
@@ -157,6 +158,15 @@ export class ArenaSession {
     swapArenaItems(this.match, racer);
   }
 
+  dash(playerId) {
+    const racer = this.seats.get(playerId)?.racer;
+    if (!racer || racer.away || racer.eliminated || racer.respawn > 0 || this.match.countdown > 0) return;
+    if (racer.dashCd > 0) return;
+    racer.dashCd = 3.0;
+    racer.dashActive = 0.45;
+    this.events.push({ type: 'dash', racer: racer.id, x: racer.kart.x, y: racer.kart.y, z: racer.kart.z });
+  }
+
   snapshot(now) {
     const { match } = this;
     const clocks = new Map([...this.seats.values()].map((s) => [s.racer.id, s]));
@@ -166,6 +176,8 @@ export class ArenaSession {
       n: now,
       c: Math.round(match.countdown * 1000) / 1000,
       tl: Math.round(match.timeLeft * 10) / 10,
+      ring: Math.round((match.ringRadius ?? this.arena.radius) * 10) / 10,
+      cr: match.crown ? [Math.round(match.crown.x * 10) / 10, Math.round(match.crown.y * 10) / 10, Math.round(match.crown.z * 10) / 10, match.crown.holder ?? -1] : null,
       k: match.racers.map((r) => {
         const seat = clocks.get(r.id);
         const own = seat && r.remote && seat.clock > 0;
@@ -175,12 +187,16 @@ export class ArenaSession {
       o: match.objects.map(packObject),
       b: packBoxes(match.boxes),
       rep: packBoxes(match.repairs ?? []),
+      bar: packBoxes(match.barrels ?? []),
     };
     if (this.events.length) message.e = this.events.splice(0);
     return message;
   }
 
   results() {
-    return arenaStandings(this.match).map((r) => ({ id: r.id, rank: r.rank, kills: r.kills, deaths: r.deaths, damage: r.damageDealt, hits: r.hitsLanded }));
+    return arenaStandings(this.match).map((r) => ({
+      id: r.id, rank: r.rank, kills: r.kills, deaths: r.deaths, damage: r.damageDealt, hits: r.hitsLanded,
+      score: Math.round(r.score ?? 0), eliminated: Boolean(r.eliminated),
+    }));
   }
 }

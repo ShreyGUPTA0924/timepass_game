@@ -489,8 +489,15 @@ function addRoad(world, track, theme) {
       c.stroke();
     }
   });
+  const jumpRingMat = basic({ color: '#58e6ff' });
+  const jumpRingGeo = new THREE.TorusGeometry(4.2, 0.22, 10, 28, Math.PI);
   for (const hump of track.humps ?? []) {
-    world.add(decal(poseAt(track, hump.s * track.length - hump.length * 0.28), R * 1.3, 6, 0.16, lambert({ map: jumpTexture })));
+    const p = poseAt(track, hump.s * track.length - hump.length * 0.28);
+    world.add(decal(p, R * 1.3, 6, 0.16, lambert({ map: jumpTexture })));
+    const arch = new THREE.Mesh(jumpRingGeo, jumpRingMat);
+    arch.position.set(p.x, p.y + 0.2, p.z);
+    arch.rotation.y = p.yaw;
+    world.add(arch);
   }
 }
 

@@ -208,3 +208,24 @@ body.online [data-track=test] { display: none; }
   #flagText { height: 34px; font-size: 16px; }
   #start .main { padding: 7px 36px; }
 }
+
+#hitFlash, #speedLines { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity 0.16s ease; }
+#hitFlash { background: radial-gradient(circle, transparent 52%, rgb(255 42 31 / 58%) 100%); }
+#hitFlash.on { opacity: 1; }
+#speedLines {
+  background: repeating-conic-gradient(from 0deg at 50% 50%, rgb(255 255 255 / 0%) 0deg 6deg, rgb(255 255 255 / 8%) 6.5deg 7deg);
+  mask-image: radial-gradient(circle, transparent 42%, #000 88%);
+  -webkit-mask-image: radial-gradient(circle, transparent 42%, #000 88%);
+}
+#speedLines.on { opacity: 1; }
+
+.careerStats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 12px; text-align: center; }
+.careerStats > div { padding: 8px; border-radius: 10px; background: rgb(255 255 255 / 8%); }
+.careerStats b { display: block; font-size: 20px; color: var(--sun); }
+.careerStats span { font-size: 12px; opacity: 0.85; }
+.achGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; max-height: 44vh; overflow-y: auto; margin-bottom: 14px; text-align: left; }
+.achCard { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgb(255 255 255 / 6%); border: 2px solid rgb(255 255 255 / 10%); opacity: 0.55; }
+.achCard.unlocked { opacity: 1; border-color: var(--sun); background: rgb(255 200 61 / 14%); }
+.achCard i { font-style: normal; font-size: 24px; }
+.achCard b { display: block; font-size: 14px; }
+.achCard small { display: block; font-size: 12px; opacity: 0.85; }

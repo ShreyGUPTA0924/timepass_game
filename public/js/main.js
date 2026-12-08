@@ -4,7 +4,7 @@ import { buildTrack, poseAt, safeSpeed } from './shared/track.js';
 import { TEST_TRACK, TRACKS } from './shared/tracks.js';
 import { ARENAS } from './shared/arenas.js';
 import { ARENA_KARTS, arenaStatBars } from './shared/arenaKarts.js';
-import { ARENA_KO_LIMIT, ARENA_TIME, createArenaMatch, stepArena } from './shared/arena.js';
+import { ARENA_KO_LIMIT, ARENA_RULES, ARENA_TIME, createArenaMatch, pickTarget, stepArena } from './shared/arena.js';
 import { arenaBotInput } from './shared/arenaBots.js';
 import { STEP, TUNING, overheated, resetKart, rise } from './shared/kart.js';
 import { DEFAULT_CUSTOM, FLAME_STYLES, KARTS, PAINT_PALETTE, WHEEL_STYLES, sanitizeCustom, statBars } from './shared/karts.js';
@@ -24,7 +24,9 @@ import { MASCOTS, currentFlag, drawFlag, firstCharacters, isFlag } from './flags
 import { createHud, drawThumb, formatTime } from './hud.js';
 import { createSound } from './sound.js';
 import { createTuning } from './tuning.js';
-import { createRoom, joinRoom } from './online.js';
+import { createRoom, joinRoom, quickMatch } from './online.js';
+import { createGhostPlayer, createGhostRecorder, saveGhost } from './ghost.js';
+import { ACHIEVEMENTS, loadCareer, recordMatchOutcome } from './career.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -238,6 +240,7 @@ async function start() {
   let colors = [];
   let gameMode = 'race'; // 'race' | 'arena'
   let arenaId = ARENAS[0].id;
+  let arenaRule = 'deathmatch';
   let kartType = 'comet';
   let arenaKartType = 'juggernaut';
   let custom = { ...DEFAULT_CUSTOM };
@@ -252,6 +255,7 @@ async function start() {
   let lobby = null;
   let onlineRace = false;
   let useLock = 0;
+  let dashLock = 0;
   let boostGuess = 0;
   let lastCount = 9;
   let name = '';
@@ -260,6 +264,10 @@ async function start() {
   let warnIn = 0;
   let resultsIn = 0;
   let cupState = null;
+  let ghostRecorder = null;
+  let ghostPlayer = null;
+  let killerFocus = null;
+  let ramKillsInMatch = 0;
 
   const settings = { camDist: 6.1, shadows: true, autoAccel: true };
   try {
@@ -309,6 +317,11 @@ async function start() {
 
   function stage(nextRace, nextMe, views, paints) {
     items?.dispose();
+    ghostPlayer?.dispose();
+    ghostPlayer = null;
+    ghostRecorder = null;
+    killerFocus = null;
+    ramKillsInMatch = 0;
     for (const car of cars) scene.remove(car.view.root);
     race = nextRace;
     me = nextMe;
@@ -319,6 +332,10 @@ async function start() {
       return { racer, view: views[i], trail: createTrail(), prev: pose(racer.kart) };
     });
     items = race.isArena ? createArenaItemView(scene, race) : createItemView(scene, race);
+    if (!race.isArena && mode === 'timetrial' && !onlineRace && !track?.straight) {
+      ghostRecorder = createGhostRecorder();
+      ghostPlayer = createGhostPlayer(scene, track.id);
+    }
     chase.yaw = me.kart.yaw;
     chase.y = me.kart.y;
     chase.slope = 0;
@@ -340,6 +357,7 @@ async function start() {
       const botLevel = mode === 'easy' ? 'easy' : 'smart';
       const next = createArenaMatch(arena, {
         drivers: [...ARENA_RIVALS.map((r) => ({ name: r.name, kart: r.type, level: botLevel })), { name: 'You', kart: arenaKartType, human: true }],
+        rule: arenaRule,
         weather: weatherPick,
       });
       myArenaViews[arenaKartType] ??= rebuildMyView();
@@ -350,12 +368,13 @@ async function start() {
     }
 
     const free = mode === 'free' || Boolean(track.straight) || room !== null;
-    const rivals = free ? [] : RIVALS;
+    const soloTrial = mode === 'timetrial' && !free;
+    const rivals = free || soloTrial ? [] : RIVALS;
     const botLevel = mode === 'easy' ? 'easy' : 'smart';
     const next = createRace(track, {
       drivers: [...rivals.map((r) => ({ name: r.name, kart: r.type, level: botLevel })), { name: 'You', kart: kartType, human: true }],
       laps: free ? Infinity : 3,
-      items: !free,
+      items: !free && !soloTrial,
       fuel: fuelOn && !free,
       weather: weatherPick,
     });
@@ -410,6 +429,7 @@ async function start() {
     const next = isArena
       ? createArenaMatch(arena, {
           drivers: info.drivers,
+          rule: info.arenaRule ?? 'deathmatch',
           timeLimit: info.timeLimit ?? ARENA_TIME,
           koLimit: info.koLimit ?? ARENA_KO_LIMIT,
           weather: info.weather ?? 'auto',
@@ -499,6 +519,15 @@ async function start() {
     const bestBefore = me.laps?.best ?? null;
     const coolBefore = !overheated(me.kart);
     if (race.isArena) {
+      if (onlineRace && !spectating && controls.trick && !me.eliminated && me.respawn <= 0 && me.dashCd <= 0 && !me.kart.air && race.countdown === 0 && performance.now() > dashLock) {
+        dashLock = performance.now() + 250;
+        room?.send({ t: 'dash' });
+        me.dashCd = 3.0;
+        me.dashActive = 0.45;
+        me.kart.boost = Math.max(me.kart.boost, 0.45);
+        me.kart.vx += Math.sin(me.kart.yaw) * 22;
+        me.kart.vz += Math.cos(me.kart.yaw) * 22;
+      }
       stepArena(race, spectating ? {} : { [me.id]: controls }, STEP, arenaBotInput);
       if (race.over && !onlineRace && !finalShown) {
         sound.setMusic(false);
@@ -506,6 +535,7 @@ async function start() {
       }
     } else {
       stepRace(race, spectating ? {} : { [me.id]: controls }, STEP);
+      if (ghostRecorder && race.countdown === 0 && !me.finished) ghostRecorder.record(race.time, me.kart);
       if (track.straight) {
         const jump = me.kart.z - myCar().prev.z;
         if (Math.abs(jump) > track.length / 2) myCar().prev.z += Math.sign(jump) * track.length;
@@ -633,10 +663,25 @@ async function start() {
         if (e.cause === 'ram') sound.play('ram', null, near);
         if (mine) {
           chase.shake = Math.max(chase.shake, 0.7);
+          hud.hitFlash();
           buzz(60);
         } else if (e.by === me.id) {
           hud.say(`${e.cause === 'ram' ? 'Speared' : 'Hit'} ${racer.name}! -${e.dmg}`, 1.0);
         }
+        break;
+      case 'dash':
+        if (near) particles.burst(e.x, e.y + 0.5, e.z, '#ff9d1e', 18);
+        sound.play('dash', null, near);
+        break;
+      case 'crown':
+        if (near) particles.burst(e.x, e.y, e.z, '#ffd43b', 24);
+        sound.play('crown', null, near);
+        hud.feed(`👑 ${racer.name} grabbed the Crown!`);
+        if (mine) hud.say('CROWN SECURED!', 1.4);
+        break;
+      case 'crownDrop':
+        if (near) particles.burst(e.x, e.y, e.z, '#ffd43b', 16);
+        hud.feed('👑 Crown dropped!');
         break;
       case 'ko':
         items.explode(e.x, e.y, e.z, true);
@@ -644,9 +689,12 @@ async function start() {
         sound.play('ko', null, near);
         if (mine) {
           chase.shake = 1.2;
-          hud.say('KNOCKED OUT!', 1.8);
+          hud.hitFlash();
+          hud.say(e.eliminated ? 'ELIMINATED!' : (e.by !== undefined && e.by !== me.id ? `KO'd by ${race.racers[e.by]?.name ?? '?'}!` : 'KNOCKED OUT!'), 2.1);
+          if (e.by !== undefined && e.by !== me.id) killerFocus = { id: e.by, until: performance.now() + 2300 };
           buzz(150);
         } else if (e.by === me.id) {
+          if (e.cause === 'ram') ramKillsInMatch++;
           hud.say(`🔥 KO! ${racer.name}`, 1.6);
           hud.feed(`💀 You KO'd ${racer.name}!`);
           buzz(70);
@@ -767,7 +815,7 @@ async function start() {
   const look = new THREE.Vector3();
   function draw(alpha, dt, lookBack) {
     for (const { racer, view, trail, prev } of cars) {
-      view.root.visible = !race.isArena || racer.respawn <= 0;
+      view.root.visible = !race.isArena || (racer.respawn <= 0 && !racer.eliminated);
       if (!view.root.visible) continue;
       const { kart } = racer;
       const x = prev.x + (kart.x - prev.x) * alpha;
@@ -778,7 +826,9 @@ async function start() {
       const visible = racer === me || Math.hypot(x - me.kart.x, z - me.kart.z) < 110;
       if (driving && (race.countdown === 0 || kart.burning) && visible) particles.emitFor(kart, x, y, z, yaw, dt, trail);
     }
-    items.update(dt, cars.map((c) => c.view.root), particles);
+    ghostPlayer?.update(race.countdown === 0 ? race.time : 0);
+    const lockTargetId = race.isArena && !me.eliminated && me.respawn <= 0 && me.item === 'missile' ? (pickTarget(race, me)?.id ?? null) : null;
+    items.update(dt, cars.map((c) => c.view.root), particles, { camera, lockTargetId, meId: me.id });
     particles.update(dt);
 
     if (world?.userData.lightning > 0) {
@@ -823,6 +873,10 @@ async function start() {
       const far = camera.aspect < 1 ? 9.5 : 7.5;
       camera.position.set(x + Math.sin(a) * far, y + 2.4, z + Math.cos(a) * far);
       camera.lookAt(look.set(x, y - (camera.aspect < 1 ? 1.6 : 1), z));
+    } else if (race.isArena && me.respawn > 0 && killerFocus && performance.now() < killerFocus.until && cars[killerFocus.id]) {
+      const kPos = cars[killerFocus.id].view.root.position;
+      camera.position.set(kPos.x + 7.5, kPos.y + 4.5, kPos.z + 7.5);
+      camera.lookAt(look.set(kPos.x, kPos.y + 0.9, kPos.z));
     } else if (me.finished && !spectating) {
       chase.finishOrbit += dt * 0.9;
       const a = yaw + chase.finishOrbit;
@@ -845,7 +899,9 @@ async function start() {
     sky.position.set(x, y, z);
     sun.target.position.set(x, y, z);
     sun.position.copy(sun.target.position).add(lightFrom);
-    const rocket = hud.update(race, me, wrongWayFor > 1 && !spectating && !race.isArena, colors);
+    const rocket = hud.update(race, me, wrongWayFor > 1 && !spectating && !race.isArena, colors, {
+      ghostTime: ghostPlayer?.bestTime ?? null,
+    });
     warnIn -= dt;
     if (rocket !== null && driving && !me.finished && warnIn <= 0) {
       sound.play('warn');
@@ -916,11 +972,37 @@ async function start() {
     draw(debt / STEP, dt, controls.back && driving && !paused);
   };
 
+  function recordCareerAndBadges({ cupWon = false } = {}) {
+    if (spectating) return '';
+    const isTrial = !race.isArena && mode === 'timetrial' && !onlineRace;
+    let badgeText = '';
+    if (isTrial && me.finished && ghostRecorder && saveGhost(track.id, me.time, ghostRecorder.frames)) {
+      badgeText = '👻 New Ghost Record!';
+    }
+    const { newlyUnlocked } = recordMatchOutcome({
+      isArena: Boolean(race.isArena),
+      won: me.rank === 1,
+      cupWon,
+      timeTrial: isTrial && Boolean(me.finished),
+      arenaRule: race.rule ?? 'deathmatch',
+      kills: me.kills ?? 0,
+      ramKills: ramKillsInMatch,
+      damage: me.damageDealt ?? 0,
+    });
+    if (newlyUnlocked.length) {
+      sound.play('achieve');
+      const names = newlyUnlocked.map((a) => `${a.icon} ${a.name}`).join(', ');
+      badgeText = [badgeText, `Unlocked: ${names}`].filter(Boolean).join(' · ');
+    }
+    return badgeText;
+  }
+
   function showFinishResults() {
     finalShown = true;
     if (race.isArena) {
+      const extraBest = recordCareerAndBadges();
       $('again').textContent = onlineRace ? 'Back to lobby' : 'Battle again';
-      hud.results(race, me, { online: onlineRace });
+      hud.results(race, me, { online: onlineRace, extraBest });
       return;
     }
     if (cupState) {
@@ -936,13 +1018,15 @@ async function start() {
         .sort((a, b) => b.points - a.points)
         .map((s, idx) => ({ ...s, rank: idx + 1 }));
       const isLast = cupState.index + 1 >= cupState.tracks.length;
+      const extraBest = isLast ? recordCareerAndBadges({ cupWon: sorted[0]?.isMe }) : '';
       $('resultCol4').textContent = 'Points';
       $('again').textContent = isLast ? 'New Cup' : `Next Race (${cupState.index + 2}/${cupState.tracks.length})`;
-      hud.results(race, me, { cupStandings: sorted, cupProgress: isLast ? null : `${cupState.index + 1}/${cupState.tracks.length}` });
+      hud.results(race, me, { cupStandings: sorted, cupProgress: isLast ? null : `${cupState.index + 1}/${cupState.tracks.length}`, extraBest });
     } else {
+      const extraBest = recordCareerAndBadges();
       $('resultCol4').textContent = 'Time';
       $('again').textContent = onlineRace ? 'Back to lobby' : 'Race again';
-      hud.results(race, me, { online: onlineRace });
+      hud.results(race, me, { online: onlineRace, extraBest });
     }
   }
 
@@ -964,7 +1048,7 @@ async function start() {
     }
     try {
       localStorage.setItem(STORE, JSON.stringify({
-        gameMode, track: track?.id ?? TRACKS[0].id, arena: arenaId,
+        gameMode, track: track?.id ?? TRACKS[0].id, arena: arenaId, arenaRule,
         kart: kartType, arenaKart: arenaKartType, mode, flag, name, weather: weatherPick, fuel: fuelOn, custom,
       }));
     } catch {
@@ -980,15 +1064,23 @@ async function start() {
     $('arenas').hidden = !isArena;
     $('karts').hidden = isArena;
     $('arenaKarts').hidden = !isArena;
+    $('fuelGroup').hidden = isArena;
+    $('arenaRuleGroup').hidden = !isArena;
+    for (const b of document.querySelectorAll('[data-mode="cup"], [data-mode="timetrial"], [data-mode="free"]')) {
+      b.hidden = isArena;
+    }
     $('mapTitle').textContent = isArena ? 'Battle Arena' : 'Map';
     $('vehTitle').textContent = isArena ? 'Battle Rig' : 'Kart';
     $('go').textContent = isArena ? 'Battle!' : 'Drive';
     if ($('startRoom')) $('startRoom').textContent = isArena ? 'Start Battle' : 'Start race';
-    if (isArena && mode === 'cup') mode = 'smart';
+    if (isArena && !['easy', 'smart'].includes(mode)) {
+      mode = 'smart';
+      pressed('mode', mode);
+    }
     if (isArena) {
       loadArena(arenaId, weatherPick);
       $('kartBlurb').textContent = ARENA_KARTS[arenaKartType].blurb;
-      $('startText').textContent = `${arena.name}: ${arena.blurb}`;
+      $('startText').textContent = `${arena.name}: ${ARENA_RULES[arenaRule]?.blurb ?? arena.blurb}`;
     } else {
       loadTrack(track?.id ?? TRACKS[0].id, weatherPick);
       $('kartBlurb').textContent = KARTS[kartType].blurb;
@@ -1171,6 +1263,26 @@ async function start() {
     remember();
   };
 
+  for (const [k, def] of Object.entries(ARENA_RULES)) {
+    const b = document.createElement('button');
+    b.className = 'alt smallBtn';
+    b.dataset.arenarule = k;
+    b.title = def.blurb;
+    b.textContent = def.name;
+    b.onclick = () => {
+      if (room && !onlineRace) {
+        if (lobby?.host === lobby?.you) room.send({ t: 'arenaRule', rule: k });
+        return;
+      }
+      arenaRule = k;
+      pressed('arenarule', k);
+      if (gameMode === 'arena') $('startText').textContent = `${arena.name}: ${def.blurb}`;
+      newRace();
+      remember();
+    };
+    $('arenaRules').append(b);
+  }
+
   function setupSwatches(containerId, field) {
     const box = $(containerId);
     const none = document.createElement('button');
@@ -1320,6 +1432,36 @@ async function start() {
   };
   $('openCredits').onclick = () => ($('creditsPanel').hidden = false);
   $('creditsClose').onclick = () => ($('creditsPanel').hidden = true);
+  function renderCareer() {
+    const c = loadCareer();
+    const stats = [
+      ['Races', c.races],
+      ['Race Wins', c.wins],
+      ['Cups Won', c.cupsWon],
+      ['Time Trials', c.timeTrials],
+      ['Arena Matches', c.arenaMatches],
+      ['Arena Wins', c.arenaWins],
+      ['Total KOs', c.kos],
+      ['Ram KOs', c.ramKos],
+    ];
+    $('careerStats').replaceChildren(...stats.map(([label, val]) => {
+      const box = document.createElement('div');
+      box.innerHTML = `<b>${val}</b><span>${label}</span>`;
+      return box;
+    }));
+    $('careerAchs').replaceChildren(...ACHIEVEMENTS.map((a) => {
+      const unlocked = c.unlocked.includes(a.id);
+      const card = document.createElement('div');
+      card.className = `achCard${unlocked ? ' unlocked' : ''}`;
+      card.innerHTML = `<i>${a.icon}</i><div><b>${a.name}${unlocked ? ' ✅' : ''}</b><small>${a.desc}</small></div>`;
+      return card;
+    }));
+  }
+  $('openCareer').onclick = () => {
+    renderCareer();
+    $('careerPanel').hidden = false;
+  };
+  $('careerClose').onclick = () => ($('careerPanel').hidden = true);
 
   function openMenu() {
     driving = false;
@@ -1455,9 +1597,10 @@ async function start() {
         }
         finalShown = true;
         sound.setMusic(false);
-        $('resultCol4').textContent = race.isArena ? 'KOs / D' : 'Time';
+        const extraBest = recordCareerAndBadges();
+        $('resultCol4').textContent = race.isArena ? (race.rule === 'crown' ? 'Crown Pts' : 'KOs / D') : 'Time';
         $('again').textContent = 'Back to lobby';
-        hud.results(race, me, { online: true, over: true });
+        hud.results(race, me, { online: true, over: true, extraBest });
       },
       onFatal(text) {
         dropRoom();
@@ -1500,6 +1643,7 @@ async function start() {
     $('lobbyCode').textContent = lobby.code;
     const host = lobby.host === lobby.you;
     const roomMode = lobby.mode ?? 'race';
+    if (lobby.arenaRule && ARENA_RULES[lobby.arenaRule]) arenaRule = lobby.arenaRule;
     if (roomMode !== gameMode) {
       gameMode = roomMode;
       applyGameModeUI();
@@ -1529,10 +1673,11 @@ async function start() {
     }
     pressed('bots', lobby.bots);
     pressed('weather', lobby.weather ?? 'auto');
+    pressed('arenarule', arenaRule);
     fuelOn = lobby.fuel ?? true;
     $('fuelToggle').textContent = fuelOn ? '⛽ On' : '⛽ Off';
     $('fuelToggle').setAttribute('aria-pressed', fuelOn);
-    for (const b of document.querySelectorAll('[data-bots], [data-weather], [data-gamemode], #fuelToggle')) b.disabled = !host;
+    for (const b of document.querySelectorAll('[data-bots], [data-weather], [data-gamemode], [data-arenarule], #fuelToggle')) b.disabled = !host;
     $('startRoom').hidden = !host;
     $('startRoom').disabled = lobby.racing;
     const hostName = lobby.players.find((p) => p.id === lobby.host)?.name ?? 'the host';
@@ -1544,6 +1689,31 @@ async function start() {
     btn.onclick = () => room?.send({ t: 'emote', text: btn.dataset.emote });
   }
   $('friends').onclick = () => openJoin();
+  $('quickMatch').onclick = async () => {
+    $('quickMatch').disabled = true;
+    $('startText').textContent = 'Finding an open online match…';
+    try {
+      name = name || 'Player';
+      const code = await quickMatch({ mode: gameMode, arenaRule });
+      connect(code);
+    } catch (err) {
+      $('startText').textContent = err.message;
+    } finally {
+      $('quickMatch').disabled = false;
+    }
+  };
+  $('copyResults').onclick = async () => {
+    const title = $('resultTitle').textContent;
+    const best = $('resultBest').textContent;
+    const text = `🏎️ KartHero: ${title}${best ? ` — ${best}` : ''}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      $('copyResults').textContent = 'Copied!';
+      setTimeout(() => ($('copyResults').textContent = '📋 Copy Stats'), 1600);
+    } catch {
+      prompt('Share your result:', text);
+    }
+  };
   $('joinCancel').onclick = () => ($('join').hidden = true);
   $('joinCreate').onclick = () => enter(null);
   $('joinForm').onsubmit = (e) => {
@@ -1598,10 +1768,11 @@ async function start() {
     // Ignore.
   }
   if (saved.gameMode === 'arena' || saved.gameMode === 'race') gameMode = saved.gameMode;
-  if (['easy', 'smart', 'cup', 'free'].includes(saved.mode)) mode = saved.mode;
+  if (['easy', 'smart', 'cup', 'timetrial', 'free'].includes(saved.mode)) mode = saved.mode;
   if (Object.hasOwn(KARTS, saved.kart ?? '')) kartType = saved.kart;
   if (Object.hasOwn(ARENA_KARTS, saved.arenaKart ?? '')) arenaKartType = saved.arenaKart;
   if (arenas[saved.arena]) arenaId = saved.arena;
+  if (ARENA_RULES[saved.arenaRule]) arenaRule = saved.arenaRule;
   if (WEATHER_CHOICES.includes(saved.weather)) weatherPick = saved.weather;
   if (typeof saved.fuel === 'boolean') fuelOn = saved.fuel;
   if (saved.custom) custom = sanitizeCustom(saved.custom);
@@ -1615,6 +1786,7 @@ async function start() {
   pressed('mode', mode);
   pressed('track', first);
   pressed('arena', arenaId);
+  pressed('arenarule', arenaRule);
   pressed('kart', kartType);
   pressed('arenakart', arenaKartType);
   pressed('weather', weatherPick);

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="100%" role="img" aria-label="KartHero and Battle Arena Animated Banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1528"/>
+      <stop offset="50%" stop-color="#152b4a"/>
+      <stop offset="100%" stop-color="#28122f"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22e6ff">
+        <animate attributeName="stop-color" values="#22e6ff;#ffc83d;#ff4a1f;#22e6ff" dur="6s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="50%" stop-color="#ffc83d"/>
+      <stop offset="100%" stop-color="#ff4a1f">
+        <animate attributeName="stop-color" values="#ff4a1f;#22e6ff;#ffc83d;#ff4a1f" dur="6s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+
+  <!-- Animated perspective road lines -->
+  <g stroke="#22e6ff" stroke-opacity="0.16" stroke-width="2">
+    <line x1="0" y1="250" x2="1200" y2="250"/>
+    <line x1="0" y1="280" x2="1200" y2="280"/>
+    <line x1="200" y1="320" x2="540" y2="195"/>
+    <line x1="450" y1="320" x2="585" y2="195"/>
+    <line x1="750" y1="320" x2="615" y2="195"/>
+    <line x1="1000" y1="320" x2="660" y2="195"/>
+  </g>
+
+  <!-- Sweeping neon speed streaks -->
+  <g opacity="0.75">
+    <rect x="-260" y="54" width="220" height="3" rx="2" fill="#22e6ff">
+      <animate attributeName="x" from="-260" to="1260" dur="2.2s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="-180" y="96" width="150" height="2" rx="1" fill="#ffc83d">
+      <animate attributeName="x" from="-180" to="1260" dur="1.7s" begin="0.4s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="-240" y="232" width="200" height="3" rx="2" fill="#ff4a1f">
+      <animate attributeName="x" from="-240" to="1260" dur="1.9s" begin="0.9s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+
+  <!-- Top animated bar -->
+  <rect x="40" y="34" width="1120" height="4" rx="2" fill="url(#accent)" filter="url(#glow)"/>
+
+  <!-- Center Title -->
+  <text x="600" y="138" text-anchor="middle" font-family="Trebuchet MS, Segoe UI, sans-serif" font-size="68" font-weight="900" font-style="italic" fill="#ffffff" letter-spacing="3" filter="url(#glow)">
+    KARTHERO
+  </text>
+  <text x="600" y="176" text-anchor="middle" font-family="Trebuchet MS, Segoe UI, sans-serif" font-size="22" font-weight="800" fill="url(#accent)" letter-spacing="5">
+    RACE MODE  ×  BATTLE ARENA
+  </text>
+  <text x="600" y="216" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="16" fill="#cfe2f7" opacity="0.9">
+    3D Browser Multiplayer Racing &amp; Vehicular Spear Combat · Three.js + Cloudflare Workers &amp; Durable Objects
+  </text>
+
+  <!-- Bottom feature pills -->
+  <g font-family="Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle">
+    <rect x="155" y="246" width="165" height="32" rx="16" fill="#16324a" stroke="#22e6ff" stroke-width="1.5"/>
+    <text x="237" y="267" fill="#fff">🏁 8 Tracks + Ghosts</text>
+
+    <rect x="340" y="246" width="165" height="32" rx="16" fill="#16324a" stroke="#ffc83d" stroke-width="1.5"/>
+    <text x="422" y="267" fill="#fff">⚔️ 3 Battle Arenas</text>
+
+    <rect x="525" y="246" width="165" height="32" rx="16" fill="#16324a" stroke="#ff4a1f" stroke-width="1.5"/>
+    <text x="607" y="267" fill="#fff">🔱 Spear + 7 Weapons</text>
+
+    <rect x="710" y="246" width="165" height="32" rx="16" fill="#16324a" stroke="#3dff8f" stroke-width="1.5"/>
+    <text x="792" y="267" fill="#fff">🌦️ Weather &amp; Fuel</text>
+
+    <rect x="895" y="246" width="150" height="32" rx="16" fill="#16324a" stroke="#b48cff" stroke-width="1.5"/>
+    <text x="970" y="267" fill="#fff">⚡ Quick Match</text>
+  </g>
+</svg>

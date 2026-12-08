@@ -74,10 +74,15 @@ export function applyRacer(r, [rank, lap, item, charges, rolling, shield, time, 
 }
 
 export function packArenaRacer(r) {
-  return [r.rank, Math.round(r.hp), Math.round(r.shield), r2(r.respawn), r.kills, r.deaths, r.damageDealt, ARENA_ITEM_KEYS.indexOf(r.item), r.charges, r2(r.rolling), ARENA_ITEM_KEYS.indexOf(r.spare), r.spareCharges];
+  const lives = r.eliminated ? 0 : Number.isFinite(r.lives) ? r.lives : -1;
+  return [
+    r.rank, Math.round(r.hp), Math.round(r.shield), r2(r.respawn > 999 ? 999 : r.respawn),
+    r.kills, r.deaths, r.damageDealt, ARENA_ITEM_KEYS.indexOf(r.item), r.charges, r2(r.rolling),
+    ARENA_ITEM_KEYS.indexOf(r.spare), r.spareCharges, r2(r.score ?? 0), lives,
+  ];
 }
 
-export function applyArenaRacer(r, [rank, hp, shield, respawn, kills, deaths, damageDealt, item, charges, rolling, spare = -1, spareCharges = 0]) {
+export function applyArenaRacer(r, [rank, hp, shield, respawn, kills, deaths, damageDealt, item, charges, rolling, spare = -1, spareCharges = 0, score = 0, lives = -1]) {
   r.rank = rank;
   r.hp = hp;
   r.shield = shield;
@@ -90,6 +95,9 @@ export function applyArenaRacer(r, [rank, hp, shield, respawn, kills, deaths, da
   r.rolling = rolling;
   r.spare = ARENA_ITEM_KEYS[spare] ?? null;
   r.spareCharges = spareCharges;
+  r.score = score;
+  r.lives = lives < 0 ? Infinity : lives;
+  r.eliminated = lives === 0;
 }
 
 export const packBoxes = (boxes) => boxes.flatMap((b, i) => (b.wait > 0 ? [[i, r2(b.wait)]] : []));

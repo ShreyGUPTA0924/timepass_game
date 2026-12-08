@@ -19,6 +19,12 @@ export function createArenaItemView(scene, match) {
       [new THREE.BoxGeometry(0.95, 0.28, 1.5), std('#ffffff', 0.2, 0, { emissive: '#ffffff', emissiveIntensity: 0.6 })],
       [new THREE.BoxGeometry(0.28, 0.95, 1.5), std('#ffffff', 0.2, 0, { emissive: '#ffffff', emissiveIntensity: 0.6 })],
     ],
+    barrelParts: [
+      [new THREE.CylinderGeometry(0.95, 0.95, 1.9, 14), std('#d92b24', 0.35, 0.2, { emissive: '#5a0c0a', emissiveIntensity: 0.5 })],
+      [new THREE.CylinderGeometry(0.99, 0.99, 0.36, 14), std('#ffc83d', 0.3, 0.2, { emissive: '#8f5f00', emissiveIntensity: 0.45 })],
+    ],
+    hpBgGeo: new THREE.PlaneGeometry(2.1, 0.26),
+    hpFillGeo: new THREE.PlaneGeometry(1.98, 0.16),
     builders: {
       missile: buildMissile('#e8352e'),
       scatter: buildMissile('#ffc83d'),
@@ -43,6 +49,45 @@ export function createArenaItemView(scene, match) {
     scene.add(mesh);
     return mesh;
   });
+  const barrels = shared.barrelParts.map(([g, m]) => {
+    const mesh = new THREE.InstancedMesh(g, m, Math.max(1, (match.barrels ?? []).length));
+    mesh.frustumCulled = false;
+    mesh.visible = (match.barrels ?? []).length > 0;
+    scene.add(mesh);
+    return mesh;
+  });
+
+  // Golden Crown for Crown Hunt.
+  let crownMesh = null;
+  if (match.crown) {
+    crownMesh = new THREE.Group();
+    const gold = std('#ffd43b', 0.18, 0.9, { emissive: '#b87b00', emissiveIntensity: 0.65 });
+    crownMesh.add(new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.65, 0.6, 8), gold));
+    crownMesh.add(new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.12, 8, 24).rotateX(Math.PI / 2).translate(0, 0.3, 0), gold));
+    scene.add(crownMesh);
+  }
+
+  // Shrinking hazard ring for Last Standing elimination mode.
+  let hazardRing = null;
+  if (match.rule === 'elimination') {
+    const r = match.arena.radius;
+    hazardRing = new THREE.Group();
+    const wallMat = new THREE.MeshBasicMaterial({ color: '#ff3b1f', transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false });
+    hazardRing.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, 14, 64, 1, true).translate(0, 7, 0), wallMat));
+    hazardRing.add(new THREE.Mesh(new THREE.TorusGeometry(r, 0.45, 8, 64).rotateX(Math.PI / 2).translate(0, 1.5, 0), glow('#ff6a2b', 0.9)));
+    scene.add(hazardRing);
+  }
+
+  // Target lock-on bracket ring.
+  const lockRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.1, 2.55, 24).rotateX(-Math.PI / 2),
+    glow('#ff2f2f', 0.85, { side: THREE.DoubleSide }),
+  );
+  lockRing.visible = false;
+  scene.add(lockRing);
+
+  const hpBgMat = new THREE.MeshBasicMaterial({ color: '#0d1118', transparent: true, opacity: 0.78, depthWrite: false });
+  const hpBars = new Map();
 
   const live = new Map();
   const effects = [];
@@ -78,7 +123,7 @@ export function createArenaItemView(scene, match) {
         mesh.material.opacity = 0.9 * (1 - t);
       });
     },
-    update(dt, roots, particles) {
+    update(dt, roots, particles, { camera = null, lockTargetId = null, meId = null } = {}) {
       clock += dt;
       match.boxes.forEach((b, i) => {
         const s = b.wait > 0 ? 0 : 1;
@@ -95,6 +140,34 @@ export function createArenaItemView(scene, match) {
         for (const mesh of repairs) mesh.setMatrixAt(i, m);
       });
       for (const mesh of repairs) mesh.instanceMatrix.needsUpdate = true;
+
+      (match.barrels ?? []).forEach((b, i) => {
+        const s = b.wait > 0 ? 0 : 1;
+        q.identity();
+        m.compose(pos.set(b.x, b.y + 0.95, b.z), q, scale.setScalar(s));
+        for (const mesh of barrels) mesh.setMatrixAt(i, m);
+      });
+      for (const mesh of barrels) mesh.instanceMatrix.needsUpdate = true;
+
+      if (crownMesh && match.crown) {
+        crownMesh.position.set(match.crown.x, match.crown.y + Math.sin(clock * 4) * 0.25, match.crown.z);
+        crownMesh.rotation.y = clock * 2.4;
+      }
+
+      if (hazardRing) {
+        const ratio = Math.max(0.1, (match.ringRadius ?? match.arena.radius) / match.arena.radius);
+        hazardRing.scale.set(ratio, 1, ratio);
+      }
+
+      const lockTarget = lockTargetId !== null ? match.racers[lockTargetId] : null;
+      if (lockTarget && lockTarget.respawn <= 0 && !lockTarget.eliminated) {
+        lockRing.visible = true;
+        lockRing.position.set(lockTarget.kart.x, lockTarget.kart.y + 0.25, lockTarget.kart.z);
+        lockRing.rotation.y = clock * 3;
+        lockRing.scale.setScalar(1 + Math.sin(clock * 10) * 0.08);
+      } else {
+        lockRing.visible = false;
+      }
 
       const seen = new Set();
       for (const o of match.objects) {
@@ -144,6 +217,32 @@ export function createArenaItemView(scene, match) {
           star.material.color.set(Math.sin(clock * 16) > 0 ? '#ff3a1f' : '#ffc83d');
           star.scale.setScalar(2.35 + Math.sin(clock * 12) * 0.14);
         }
+
+        // Overhead rival HP & shield bar.
+        if (r.id !== meId) {
+          let bar = hpBars.get(r.id);
+          if (!bar) {
+            const g = new THREE.Group();
+            const bg = new THREE.Mesh(shared.hpBgGeo, hpBgMat);
+            const fill = new THREE.Mesh(shared.hpFillGeo, new THREE.MeshBasicMaterial({ color: '#3dff8f', depthWrite: false }));
+            fill.position.z = 0.01;
+            g.add(bg, fill);
+            g.position.y = 3.25;
+            scene.add(g);
+            bar = { group: g, fill };
+            hpBars.set(r.id, bar);
+          }
+          bar.group.visible = r.respawn <= 0 && !r.eliminated;
+          if (bar.group.visible) {
+            const wp = roots[r.id].position;
+            bar.group.position.set(wp.x, wp.y + 3.35, wp.z);
+            if (camera) bar.group.quaternion.copy(camera.quaternion);
+            const pct = Math.max(0.02, Math.min(1, r.hp / r.maxHp));
+            bar.fill.scale.x = pct;
+            bar.fill.position.x = -(1 - pct) * 0.99;
+            bar.fill.material.color.set(r.shield > 0 ? '#38b6ff' : pct > 0.5 ? '#3dff8f' : pct > 0.25 ? '#ffc83d' : '#ff3b1f');
+          }
+        }
       }
 
       for (let i = effects.length - 1; i >= 0; i--) {
@@ -157,9 +256,18 @@ export function createArenaItemView(scene, match) {
       }
     },
     dispose() {
-      for (const mesh of [...crates, ...repairs, ...live.values(), ...effects.map((e) => e.mesh)]) scene.remove(mesh);
+      for (const mesh of [...crates, ...repairs, ...barrels, ...live.values(), ...effects.map((e) => e.mesh)]) scene.remove(mesh);
       for (const mesh of [...shields.values(), ...stars.values()]) mesh.removeFromParent();
-      for (const mesh of [...crates, ...repairs]) mesh.dispose();
+      for (const b of hpBars.values()) {
+        scene.remove(b.group);
+        b.fill.material.dispose();
+      }
+      if (crownMesh) scene.remove(crownMesh);
+      if (hazardRing) scene.remove(hazardRing);
+      scene.remove(lockRing);
+      for (const mesh of [...crates, ...repairs, ...barrels]) mesh.dispose();
+      hpBgMat.dispose();
+      hpBars.clear();
       shields.clear();
       stars.clear();
       live.clear();

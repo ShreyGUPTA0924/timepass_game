@@ -12,6 +12,10 @@
       {
         "name": "ROOMS",
         "class_name": "RaceRoom"
+      },
+      {
+        "name": "MATCHMAKER",
+        "class_name": "Matchmaker"
       }
     ]
   },
@@ -20,6 +24,12 @@
       "tag": "v1",
       "new_sqlite_classes": [
         "RaceRoom"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "Matchmaker"
       ]
     }
   ]

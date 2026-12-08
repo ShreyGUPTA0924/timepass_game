@@ -29,6 +29,9 @@ export const ARENAS = [
     repairs: [
       [48, 0], [-48, 0], [0, 48], [0, -48],
     ],
+    barrels: [
+      [18, 18], [-18, 18], [18, -18], [-18, -18], [52, -26], [-52, 26],
+    ],
     theme: {
       sky: { horizon: '#f3d0a8', zenith: '#446e99', sun: [0.4, 0.45, -0.5], sunColor: '#ffe2b0' },
       fog: ['#c8b39a', 95, 360],
@@ -67,6 +70,9 @@ export const ARENAS = [
     repairs: [
       [0, 70], [0, -70], [70, 0], [-70, 0],
     ],
+    barrels: [
+      [16, 40], [-16, -40], [40, -16], [-40, 16], [62, 32], [-62, -32],
+    ],
     theme: {
       sky: { horizon: '#4c2270', zenith: '#0b0822', sun: [0.3, 0.5, 0.7], sunColor: '#8f7bff', stars: 0.9 },
       fog: ['#2b1a46', 90, 340],
@@ -104,6 +110,9 @@ export const ARENAS = [
     ],
     repairs: [
       [58, 28], [-58, 28], [58, -28], [-58, -28],
+    ],
+    barrels: [
+      [20, 22], [-20, -22], [20, -22], [-20, 22], [44, 0], [-44, 0],
     ],
     theme: {
       sky: { horizon: '#ff6f3c', zenith: '#261022', sun: [0.3, 0.3, -0.6], sunColor: '#ffb35c', stars: 0.4 },

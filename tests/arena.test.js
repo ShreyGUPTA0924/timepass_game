@@ -227,3 +227,58 @@ test('ArenaSession online backend handles lead-in, report validation, weapons, a
   assert.equal(res.length, 6);
   assert.deepEqual(arenaStandings(session.match).map((r) => r.id), res.map((r) => r.id));
 });
+
+test('spear lunge dash, explosive barrels, Crown Hunt, and Last Standing sub-modes work', () => {
+  // 1. Spear lunge + explosive barrel detonation
+  const m1 = createArenaMatch(ARENAS[0], { drivers: twoDrivers('juggernaut', 'striker'), seed: 11 });
+  m1.countdown = 0;
+  const [a, b] = m1.racers;
+  a.kart.safe = b.kart.safe = 0;
+  stepArena(m1, { 0: { ...IDLE, throttle: 1, trick: true }, 1: IDLE }, STEP);
+  assert.ok(a.dashCd > 0 && a.dashActive > 0, 'spear lunge triggers dash cooldown and active window');
+
+  const barrel = m1.barrels[0];
+  a.kart.x = barrel.x;
+  a.kart.z = barrel.z - 6;
+  a.kart.yaw = 0;
+  b.kart.x = barrel.x + 3;
+  b.kart.z = barrel.z;
+  a.item = 'scatter';
+  a.charges = 1;
+  useArenaItem(m1, a);
+  for (let i = 0; i < 20; i++) stepArena(m1, { 0: IDLE, 1: IDLE }, STEP);
+  assert.ok(barrel.wait > 0, 'barrel detonates when shot');
+  assert.ok(b.hp < b.maxHp, 'barrel splash damages nearby rival');
+
+  // 2. Crown Hunt sub-mode: pickup scores points, heavy hit drops crown
+  const mCrown = createArenaMatch(ARENAS[0], { drivers: twoDrivers(), rule: 'crown', seed: 22 });
+  mCrown.countdown = 0;
+  const [cA, cB] = mCrown.racers;
+  cA.kart.x = 0;
+  cA.kart.z = 0;
+  cA.kart.safe = 0;
+  for (let i = 0; i < 80; i++) stepArena(mCrown, { 0: IDLE, 1: IDLE }, STEP);
+  assert.equal(mCrown.crown.holder, cA.id);
+  assert.ok(cA.score > 0.5, 'holding crown earns points over time');
+  damageRacer(mCrown, cA, 20, 'missile', cB.id);
+  assert.equal(mCrown.crown.holder, null, 'taking damage knocks crown loose');
+
+  // 3. Last Standing elimination + shrinking ring
+  const mElim = createArenaMatch(ARENAS[0], { drivers: twoDrivers(), rule: 'elimination', seed: 33 });
+  mElim.countdown = 0;
+  const startRing = mElim.ringRadius;
+  for (let i = 0; i < 60; i++) stepArena(mElim, { 0: IDLE, 1: IDLE }, STEP);
+  assert.ok(mElim.ringRadius < startRing, 'elimination ring shrinks over time');
+  const [eA, eB] = mElim.racers;
+  eB.kart.safe = 0;
+  damageRacer(mElim, eB, 500, 'cannon', eA.id);
+  assert.equal(eB.lives, 1);
+  assert.equal(eB.eliminated, false);
+  eB.respawn = 0;
+  eB.kart.safe = 0;
+  damageRacer(mElim, eB, 500, 'cannon', eA.id);
+  assert.equal(eB.lives, 0);
+  assert.equal(eB.eliminated, true);
+  stepArena(mElim, { 0: IDLE, 1: IDLE }, STEP);
+  assert.equal(mElim.over, true, 'elimination ends when one survivor remains');
+});

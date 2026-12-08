@@ -1,6 +1,7 @@
 // One game room: supports both Race Mode and Battle Arena Mode.
 import { DurableObject } from 'cloudflare:workers';
 import { DEFAULT_CUSTOM, KARTS, sanitizeCustom } from '../public/js/shared/karts.js';
+import { ARENA_RULES } from '../public/js/shared/arena.js';
 import { ARENA_KARTS } from '../public/js/shared/arenaKarts.js';
 import { ARENAS } from '../public/js/shared/arenas.js';
 import { TRACKS } from '../public/js/shared/tracks.js';
@@ -31,15 +32,22 @@ export class RaceRoom extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
-  async create(code) {
+  async create(code, { mode = 'race', arenaRule = 'deathmatch' } = {}) {
     if (this.room) return false;
     this.room = {
-      code, hostId: null, players: [], mode: 'race',
+      code, hostId: null, players: [], mode: mode === 'arena' ? 'arena' : 'race',
+      arenaRule: ARENA_RULES[arenaRule] ? arenaRule : 'deathmatch',
       bots: 'smart', weather: 'auto', fuel: true, lastActivity: Date.now(),
     };
     await this.save();
     await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     return true;
+  }
+
+  openSlots() {
+    if (!this.room || this.session) return 0;
+    const connected = this.room.players.filter((p) => p.connected).length;
+    return Math.max(0, MAX_PLAYERS - connected);
   }
 
   async fetch() {
@@ -79,10 +87,12 @@ export class RaceRoom extends DurableObject {
       case 'k': return this.onKart(ws, playerId, msg);
       case 'u': return this.session?.use(playerId);
       case 'w': return this.session?.swap(playerId);
+      case 'dash': return this.session?.dash?.(playerId);
       case 'me': return this.onMe(playerId, msg);
       case 'ready': return this.onReady(playerId, msg);
       case 'emote': return this.onEmote(playerId, msg);
       case 'mode': return this.onMode(playerId, msg);
+      case 'arenaRule': return this.onArenaRule(playerId, msg);
       case 'bots': return this.onBots(playerId, msg);
       case 'weather': return this.onWeather(playerId, msg);
       case 'fuel': return this.onFuel(playerId, msg);
@@ -186,6 +196,13 @@ export class RaceRoom extends DurableObject {
     await this.changed();
   }
 
+  async onArenaRule(playerId, msg) {
+    if (playerId !== this.room.hostId || this.session) return;
+    if (!ARENA_RULES[msg.rule]) return;
+    this.room.arenaRule = msg.rule;
+    await this.changed();
+  }
+
   async onBots(playerId, msg) {
     if (playerId !== this.room.hostId || !BOT_CHOICES.includes(msg.level)) return;
     this.room.bots = msg.level;
@@ -219,6 +236,7 @@ export class RaceRoom extends DurableObject {
     if (r.mode === 'arena') {
       this.session = new ArenaSession({
         arenaId: this.votedArena(),
+        arenaRule: r.arenaRule ?? 'deathmatch',
         players: grid,
         bots: r.bots,
         weather: r.weather ?? 'auto',
@@ -342,6 +360,7 @@ export class RaceRoom extends DurableObject {
       code: this.room.code,
       host: this.room.hostId,
       mode: this.room.mode ?? 'race',
+      arenaRule: this.room.arenaRule ?? 'deathmatch',
       bots: this.room.bots,
       weather: this.room.weather ?? 'auto',
       fuel: this.room.fuel ?? true,

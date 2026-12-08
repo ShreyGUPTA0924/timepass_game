@@ -5,12 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>KartHero</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏎️</text></svg>">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">{ "imports": { "three": "./vendor/three.js" } }</script>
 </head>
 <body>
   <canvas id="view"></canvas>
 
+  <div id="hitFlash" aria-hidden="true"></div>
+  <div id="speedLines" aria-hidden="true"></div>
   <div id="hud" hidden>
     <div class="times">
       <div class="lap"><span id="lapLabel">Lap</span> <b id="lap">–</b></div>
@@ -77,7 +80,7 @@
       <button class="alt emoteBtn" data-emote="Close one!">Close one!</button>
       <button class="alt emoteBtn" data-emote="Nice hit!">Nice hit!</button>
     </div>
-    <div class="pick"><button id="again" class="main">Race again</button><button id="menu" class="alt">Menu</button></div>
+    <div class="pick"><button id="again" class="main">Race again</button><button id="copyResults" class="alt">📋 Copy Stats</button><button id="menu" class="alt">Menu</button></div>
   </div>
 
   <div id="start">
@@ -93,6 +96,7 @@
         <p id="startText">Loading…</p>
       </div>
       <div class="headerActions">
+        <button id="openCareer" class="alt smallBtn">🏆 Career</button>
         <button id="openSettings" class="alt smallBtn">⚙️ Settings</button>
         <button id="openCredits" class="alt smallBtn">ℹ️ Credits</button>
       </div>
@@ -136,13 +140,19 @@
           <span class="label">Fuel</span>
           <button id="fuelToggle" class="alt smallBtn" aria-pressed="true">⛽ On</button>
         </div>
+        <div class="envGroup" id="arenaRuleGroup" hidden>
+          <span class="label">Rule</span>
+          <div id="arenaRules" class="pillRow"></div>
+        </div>
       </section>
       <div class="pick solo" role="group" aria-label="Mode">
         <button class="alt" data-mode="easy" aria-pressed="false">Easy</button>
         <button class="alt" data-mode="smart" aria-pressed="true">Hard</button>
         <button class="alt" data-mode="cup" aria-pressed="false">🏆 4-Race Cup</button>
+        <button class="alt" data-mode="timetrial" aria-pressed="false">⏱️ Time Trial</button>
         <button class="alt" data-mode="free" aria-pressed="false">Free drive</button>
         <button id="go" class="main">Drive</button>
+        <button id="quickMatch" class="alt friends">⚡ Quick Match</button>
         <button id="friends" class="alt friends">Play with friends</button>
       </div>
       <div class="pick inRoom" role="group" aria-label="Bots and start" hidden>
@@ -173,6 +183,13 @@
       <button id="customReset" class="alt">Reset Default</button>
       <button id="customDone" class="main">Done</button>
     </div>
+  </div>
+
+  <div id="careerPanel" class="panel" hidden>
+    <h2>🏆 Career &amp; Achievements</h2>
+    <div id="careerStats" class="careerStats"></div>
+    <div id="careerAchs" class="achGrid"></div>
+    <button id="careerClose" class="main">Close</button>
   </div>
 
   <div id="creditsPanel" class="panel" hidden>

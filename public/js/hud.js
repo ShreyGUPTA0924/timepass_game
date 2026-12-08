@@ -51,6 +51,7 @@ export function createHud() {
   let spareIcon = '';
   let map = null;
   let feedItems = [];
+  let flashUntil = 0;
 
   function showItem(key) {
     if (key === icon) return;
@@ -87,6 +88,10 @@ export function createHud() {
       if (feedItems.length > 3) feedItems.shift();
       renderFeed();
     },
+    hitFlash() {
+      flashUntil = performance.now() + 340;
+      $('hitFlash')?.classList.add('on');
+    },
     start(race) {
       map = race.isArena ? createArenaRadar(race.arena) : createMinimap(race.track);
       const alone = race.racers.length === 1;
@@ -95,18 +100,36 @@ export function createHud() {
       $('fuelGauge').hidden = Boolean(race.isArena) || !race.fuelEnabled || race.track?.straight;
       $('hpGauge').hidden = !race.isArena;
       $('results').hidden = true;
+      $('hitFlash')?.classList.remove('on');
       notice.until = 0;
       feedItems = [];
       renderFeed();
     },
-    update(race, me, wrongWay, colors) {
+    update(race, me, wrongWay, colors, { ghostTime = null } = {}) {
       const { kart } = me;
+      const now = performance.now();
+      if (now > flashUntil) $('hitFlash')?.classList.remove('on');
+      $('speedLines')?.classList.toggle('on', Boolean(kart.boost > 0 || kart.star > 0));
+
       if (race.isArena) {
-        set('lapLabel', 'KOs');
-        set('lap', `${me.kills} / ${race.koLimit}`);
+        if (race.rule === 'crown') {
+          set('lapLabel', 'Crown');
+          set('lap', `${Math.round(me.score ?? 0)} / 45`);
+          set('sub1', `KOs ${me.kills}`);
+          set('sub2', race.crown?.holder === me.id ? 'YOU HOLD IT!' : 'Grab Crown!');
+        } else if (race.rule === 'elimination') {
+          const alive = race.racers.filter((r) => !r.eliminated).length;
+          set('lapLabel', 'Lives');
+          set('lap', me.eliminated ? 'OUT' : `${me.lives}`);
+          set('sub1', `Alive ${alive}/${race.racers.length}`);
+          set('sub2', `Ring ${Math.round(race.ringRadius ?? race.arena.radius)}m`);
+        } else {
+          set('lapLabel', 'KOs');
+          set('lap', `${me.kills} / ${race.koLimit}`);
+          set('sub1', `Deaths ${me.deaths}`);
+          set('sub2', `Dmg ${Math.round(me.damageDealt)}`);
+        }
         set('time', formatTime(race.timeLeft));
-        set('sub1', `Deaths ${me.deaths}`);
-        set('sub2', `Dmg ${Math.round(me.damageDealt)}`);
         const hpPct = Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100));
         $('hpBar').style.width = `${hpPct}%`;
         $('hpGauge').className = hpPct <= 25 ? 'low' : me.shield > 0 ? 'shielded' : '';
@@ -117,8 +140,14 @@ export function createHud() {
         set('lapLabel', 'Lap');
         set('lap', total === Infinity ? laps.lap || '–' : `${Math.min(total, Math.max(1, laps.lap))}/${total}`);
         set('time', formatTime(total === Infinity ? laps.lapTime : (me.time ?? race.time)));
-        set('sub1', `Last ${laps.last === null ? '–' : formatTime(laps.last)}`);
-        set('sub2', `Best ${laps.best === null ? '–' : formatTime(laps.best)}`);
+        if (ghostTime !== null) {
+          const diff = (me.time ?? race.time) - ghostTime;
+          set('sub1', `Ghost ${formatTime(ghostTime)}`);
+          set('sub2', `Split ${diff >= 0 ? '+' : '-'}${Math.abs(diff).toFixed(2)}s`);
+        } else {
+          set('sub1', `Last ${laps.last === null ? '–' : formatTime(laps.last)}`);
+          set('sub2', `Best ${laps.best === null ? '–' : formatTime(laps.best)}`);
+        }
       }
 
       set('rank', me.rank);
@@ -135,7 +164,9 @@ export function createHud() {
 
       const charging = kart.burnout > 0;
       const drifting = !charging && kart.drifting !== 0;
-      $('burnout').hidden = !charging && !drifting;
+      const dashReady = race.isArena && me.dashCd <= 0 && me.respawn <= 0 && !me.eliminated;
+      const dashCharging = race.isArena && me.dashCd > 0;
+      $('burnout').hidden = !charging && !drifting && !dashCharging;
       if (charging) {
         const ready = kart.burnout >= BURNOUT.ready;
         $('burnoutBar').style.width = `${Math.min(1, kart.burnout / BURNOUT.hot) * 100}%`;
@@ -146,6 +177,13 @@ export function createHud() {
         $('burnoutBar').style.width = `${pct}%`;
         $('burnout').className = `drift${kart.driftTier ?? 0}`;
         set('burnoutText', ['Drifting', 'Mini-Turbo!', 'Super Turbo!', 'ULTRA TURBO!'][kart.driftTier ?? 0]);
+      } else if (dashCharging) {
+        const pct = Math.max(0, 1 - me.dashCd / 3.0) * 100;
+        $('burnoutBar').style.width = `${pct}%`;
+        $('burnout').className = me.dashActive > 0 ? 'ready' : 'drift1';
+        set('burnoutText', me.dashActive > 0 ? 'SPEAR LUNGE!' : `Lunge ${me.dashCd.toFixed(1)}s`);
+      } else if (dashReady) {
+        // Keep hidden when ready to preserve clean screen.
       }
 
       const pool = race.isArena ? arenaNames : raceNames;
@@ -167,22 +205,26 @@ export function createHud() {
         set('warningText', `${Math.round(rocket)} m${dir}`);
       }
 
-      const now = performance.now();
-      const statusMsg = race.isArena && me.respawn > 0
-        ? `Respawning in ${me.respawn.toFixed(1)}s…`
-        : wrongWay ? 'Wrong way!' : kart.frozen > 0 ? 'FROZEN!' : now < notice.until ? notice.text : '';
+      const statusMsg = race.isArena && me.eliminated
+        ? 'ELIMINATED — Spectating'
+        : race.isArena && me.respawn > 0
+          ? `Respawning in ${me.respawn.toFixed(1)}s…`
+          : wrongWay ? 'Wrong way!' : kart.frozen > 0 ? 'FROZEN!' : now < notice.until ? notice.text : '';
       set('notice', statusMsg);
       renderFeed();
       map?.draw(race, me, colors);
       return rocket;
     },
-    results(race, me, { online = false, over = !online, cupStandings = null, cupProgress = null } = {}) {
+    results(race, me, { online = false, over = !online, cupStandings = null, cupProgress = null, extraBest = '' } = {}) {
       if (race.isArena) {
         const order = arenaStandings(race);
         const rows = order.map((r) => {
           const row = document.createElement('tr');
           if (r === me) row.className = 'me';
-          for (const value of [ordinal(r.rank), r.name, ARENA_KARTS[r.type]?.name ?? r.type, `${r.kills} KOs / ${r.deaths} D`, `${Math.round(r.damageDealt)} dmg`]) {
+          const col4 = race.rule === 'crown' ? `${Math.round(r.score ?? 0)} pts (${r.kills} KO)`
+            : race.rule === 'elimination' ? (r.eliminated ? `Out (${r.kills} KO)` : `${r.lives}♥ (${r.kills} KO)`)
+            : `${r.kills} KOs / ${r.deaths} D`;
+          for (const value of [ordinal(r.rank), r.name, ARENA_KARTS[r.type]?.name ?? r.type, col4, `${Math.round(r.damageDealt)} dmg`]) {
             const cell = document.createElement('td');
             cell.textContent = value;
             row.append(cell);
@@ -190,10 +232,10 @@ export function createHud() {
           return row;
         });
         $('resultRows').replaceChildren(...rows);
-        set('resultCol4', 'KOs / D');
+        set('resultCol4', race.rule === 'crown' ? 'Crown Pts' : race.rule === 'elimination' ? 'Status' : 'KOs / D');
         set('resultCol5', 'Damage');
         set('resultTitle', me.rank === 1 ? '🏆 Arena Champion!' : `Arena Finished ${ordinal(me.rank)}`);
-        set('resultBest', `Your KOs: ${me.kills} · Damage Dealt: ${Math.round(me.damageDealt)}`);
+        set('resultBest', `Your KOs: ${me.kills} · Damage Dealt: ${Math.round(me.damageDealt)}${extraBest ? ` · ${extraBest}` : ''}`);
         $('results').hidden = false;
         return;
       }
@@ -219,7 +261,8 @@ export function createHud() {
       } else {
         set('resultTitle', !me.finished ? 'Race over' : me.rank === 1 ? 'You won!' : `You finished ${ordinal(me.rank)}`);
       }
-      set('resultBest', me.laps.best === null ? '' : `Your best lap: ${formatTime(me.laps.best)}`);
+      const bestLine = me.laps.best === null ? '' : `Your best lap: ${formatTime(me.laps.best)}`;
+      set('resultBest', [bestLine, extraBest].filter(Boolean).join(' · '));
       $('results').hidden = false;
     },
   };
@@ -344,10 +387,19 @@ function createArenaRadar(arena) {
       c.clearRect(0, 0, canvas.width, canvas.height);
       c.drawImage(base, 0, 0);
       c.scale(ratio, ratio);
+      if (match.rule === 'elimination' && match.ringRadius < arena.radius) {
+        c.beginPath();
+        c.arc(size / 2, size / 2, match.ringRadius * k, 0, Math.PI * 2);
+        c.lineWidth = 2.5;
+        c.strokeStyle = '#ff3b1f';
+        c.stroke();
+      }
+      for (const b of match.barrels ?? []) if (b.wait <= 0) dot(b.x, b.z, 2.2, '#ff3b1f', '#ffc83d');
       for (const rep of match.repairs ?? []) if (rep.wait <= 0) dot(rep.x, rep.z, 2.8, '#22c55e', '#fff');
+      if (match.crown && match.crown.holder === null) dot(match.crown.x, match.crown.z, 4, '#ffd43b', '#fff');
       for (const o of match.objects) if (o.kind !== 'mine') dot(o.x, o.z, 2.5, '#ff4a1f', '#fff');
-      for (const r of match.racers) if (r !== me && r.respawn <= 0) dot(r.kart.x, r.kart.z, 4.5, colors[r.id], '#16324a');
-      if (me.respawn <= 0) dot(me.kart.x, me.kart.z, 6.5, colors[me.id], '#fff');
+      for (const r of match.racers) if (r !== me && !r.eliminated && r.respawn <= 0) dot(r.kart.x, r.kart.z, 4.5, colors[r.id], match.crown?.holder === r.id ? '#ffd43b' : '#16324a');
+      if (!me.eliminated && me.respawn <= 0) dot(me.kart.x, me.kart.z, 6.5, colors[me.id], match.crown?.holder === me.id ? '#ffd43b' : '#fff');
     },
   };
 }

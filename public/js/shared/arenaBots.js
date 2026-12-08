@@ -40,6 +40,16 @@ export function arenaBotInput(match, racer, dt) {
         goalZ = rep.z;
       }
     }
+  } else if (match.crown && match.crown.holder === null) {
+    goalX = match.crown.x;
+    goalZ = match.crown.z;
+  } else if (match.crown && match.crown.holder === racer.id) {
+    // Orbit away from nearest hunter while holding the crown.
+    const t = bot.targetId !== null ? match.racers[bot.targetId]?.kart : null;
+    if (t) {
+      goalX = kart.x - (t.x - kart.x);
+      goalZ = kart.z - (t.z - kart.z);
+    }
   } else if (!racer.item && !racer.rolling) {
     let bestD = Infinity;
     for (const box of match.boxes) {
@@ -51,19 +61,20 @@ export function arenaBotInput(match, racer, dt) {
         goalZ = box.z;
       }
     }
-  } else if (bot.targetId !== null && match.racers[bot.targetId]?.respawn <= 0) {
+  } else if (bot.targetId !== null && match.racers[bot.targetId]?.respawn <= 0 && !match.racers[bot.targetId]?.eliminated) {
     const t = match.racers[bot.targetId].kart;
     goalX = t.x + t.vx * 0.35;
     goalZ = t.z + t.vz * 0.35;
   }
 
-  // Obstacle & wall repulsion vector.
+  // Obstacle & wall/ring repulsion vector.
   let avoidX = 0;
   let avoidZ = 0;
   const r = Math.hypot(kart.x, kart.z);
-  if (r > arena.radius - 14) {
-    avoidX -= (kart.x / r) * 35;
-    avoidZ -= (kart.z / r) * 35;
+  const safeRing = Math.min(arena.radius, match.ringRadius ?? arena.radius) - 12;
+  if (r > safeRing) {
+    avoidX -= (kart.x / r) * 42;
+    avoidZ -= (kart.z / r) * 42;
   }
   for (const ob of arena.obstacles) {
     const dx = kart.x - ob.x;
@@ -105,11 +116,24 @@ export function arenaBotInput(match, racer, dt) {
     if (use) bot.useTimer = 0.9 + random() * (smart ? 1.2 : 2.5);
   }
 
+  let trick = false;
+  if (smart && racer.dashCd <= 0 && !kart.air && bot.targetId !== null) {
+    const target = match.racers[bot.targetId];
+    if (target && !target.eliminated && target.respawn <= 0) {
+      const tx = target.kart.x - kart.x;
+      const tz = target.kart.z - kart.z;
+      const dist = Math.hypot(tx, tz);
+      const aim = (tx * Math.sin(kart.yaw) + tz * Math.cos(kart.yaw)) / Math.max(1, dist);
+      if (dist > 6 && dist < 24 && aim > 0.92 && kart.speed > 12) trick = true;
+    }
+  }
+
   return {
     throttle: reversing ? 0 : 1,
     brake: reversing ? 1 : 0,
     steer: reversing ? -steer : steer,
     handbrake: !reversing && Math.abs(err) > 1.15 && kart.speed > 16,
+    trick,
     use,
   };
 }

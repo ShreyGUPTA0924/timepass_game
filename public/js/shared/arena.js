@@ -4,8 +4,13 @@ import { ARENA_KARTS } from './arenaKarts.js';
 import { STEP, TUNING } from './kart.js';
 import { resolveWeather, weatherWind } from './weather.js';
 
-export const ARENA_TIME = 120; // 2-minute deathmatch
+export const ARENA_TIME = 120; // 2-minute battle
 export const ARENA_KO_LIMIT = 8;
+export const ARENA_RULES = {
+  deathmatch: { name: 'KO Brawl', blurb: 'First to 8 KOs or highest KOs when time expires' },
+  crown: { name: 'Crown Hunt', target: 45, blurb: 'Hold the golden crown to score points; hits knock it loose' },
+  elimination: { name: 'Last Standing', lives: 2, blurb: '2 lives & a shrinking hazard ring — last rig standing wins' },
+};
 export const ARENA_WEAPONS = {
   missile: { name: 'Homing Missiles', charges: 2 },
   cannon: { name: 'Cannonball', charges: 1 },
@@ -19,6 +24,7 @@ export const ARENA_WEAPONS = {
 const KART_RADIUS = 1.35;
 const CRATE_RESPAWN = 6;
 const REPAIR_RESPAWN = 9;
+const BARREL_RESPAWN = 14;
 const RESPAWN_TIME = 2.4;
 const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false, trick: false, use: false };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -69,9 +75,10 @@ export function createArenaKart(arena, x, z, yaw) {
   };
 }
 
-export function createArenaMatch(arena, { drivers, timeLimit = ARENA_TIME, koLimit = ARENA_KO_LIMIT, seed = Date.now(), weather = 'auto', authority = true }) {
+export function createArenaMatch(arena, { drivers, rule = 'deathmatch', timeLimit = ARENA_TIME, koLimit = ARENA_KO_LIMIT, seed = Date.now(), weather = 'auto', authority = true }) {
   const random = randomFrom(seed);
   const resolvedWeather = resolveWeather(weather, arena.id);
+  const arenaRule = ARENA_RULES[rule] ? rule : 'deathmatch';
   const n = drivers.length;
   const spawnR = arena.radius * 0.68;
 
@@ -94,6 +101,12 @@ export function createArenaMatch(arena, { drivers, timeLimit = ARENA_TIME, koLim
       hp: ARENA_KARTS[type].maxHp,
       shield: 0, // armor points
       respawn: 0, // >0 while knocked out waiting to respawn
+      lives: arenaRule === 'elimination' ? ARENA_RULES.elimination.lives : Infinity,
+      eliminated: false,
+      score: 0, // crown hold seconds in Crown Hunt
+      dashCd: 0,
+      dashActive: 0,
+      ringTick: 0,
       kills: 0,
       deaths: 0,
       damageDealt: 0,
@@ -113,6 +126,7 @@ export function createArenaMatch(arena, { drivers, timeLimit = ARENA_TIME, koLim
   return {
     isArena: true,
     arena,
+    rule: arenaRule,
     random,
     racers,
     authority,
@@ -122,8 +136,11 @@ export function createArenaMatch(arena, { drivers, timeLimit = ARENA_TIME, koLim
     time: 0,
     timeLeft: timeLimit,
     koLimit,
+    ringRadius: arena.radius,
+    crown: arenaRule === 'crown' ? { x: 0, y: arenaFloorAt(arena, 0, 0) + 1.4, z: 0, holder: null } : null,
     boxes: arena.crates.map(([x, z]) => ({ x, y: arenaFloorAt(arena, x, z), z, wait: 0 })),
     repairs: arena.repairs.map(([x, z]) => ({ x, y: arenaFloorAt(arena, x, z), z, wait: 0 })),
+    barrels: (arena.barrels ?? []).map(([x, z]) => ({ x, y: arenaFloorAt(arena, x, z), z, wait: 0 })),
     objects: [],
     nextId: 1,
     events: [],
@@ -143,8 +160,14 @@ export function stepArena(match, inputs, dt = STEP, botAi = null) {
 
   match.time += dt;
   match.timeLeft = Math.max(0, match.timeLeft - dt);
+  if (match.rule === 'elimination') {
+    match.ringRadius = Math.max(22, match.arena.radius - (match.arena.radius - 22) * clamp(match.time / 90, 0, 1));
+  }
 
   for (const racer of match.racers) {
+    racer.dashCd = Math.max(0, racer.dashCd - dt);
+    racer.dashActive = Math.max(0, racer.dashActive - dt);
+    if (racer.eliminated) continue;
     if (racer.respawn > 0) {
       racer.respawn = Math.max(0, racer.respawn - dt);
       if (racer.respawn === 0 && match.authority) respawnRacer(match, racer);
@@ -167,11 +190,20 @@ export function stepArena(match, inputs, dt = STEP, botAi = null) {
 
   collideArenaCars(match);
   if (match.authority) {
+    stepArenaCrownAndRing(match, dt);
     stepArenaPickups(match, dt);
     stepArenaProjectiles(match, dt);
     rankArena(match);
-    const topKills = match.racers.reduce((m, r) => Math.max(m, r.kills), 0);
-    match.over = match.timeLeft <= 0 || topKills >= match.koLimit;
+    if (match.rule === 'crown') {
+      const topScore = match.racers.reduce((m, r) => Math.max(m, r.score), 0);
+      match.over = match.timeLeft <= 0 || topScore >= ARENA_RULES.crown.target;
+    } else if (match.rule === 'elimination') {
+      const alive = match.racers.filter((r) => !r.eliminated).length;
+      match.over = alive <= 1 || match.timeLeft <= 0;
+    } else {
+      const topKills = match.racers.reduce((m, r) => Math.max(m, r.kills), 0);
+      match.over = match.timeLeft <= 0 || topKills >= match.koLimit;
+    }
   }
 }
 
@@ -207,6 +239,17 @@ function stepArenaKart(racer, input, match, dt) {
   let fx = Math.sin(k.yaw);
   let fz = Math.cos(k.yaw);
   let forward = k.vx * fx + k.vz * fz;
+
+  // Spear Lunge / Dodge Dash (F or C in Arena mode).
+  if (input.trick && racer.dashCd <= 0 && !k.air && k.spin <= 0) {
+    racer.dashCd = 3.0;
+    racer.dashActive = 0.45;
+    k.boost = Math.max(k.boost, 0.45);
+    k.vx += fx * 22;
+    k.vz += fz * 22;
+    forward = k.vx * fx + k.vz * fz;
+    match.events.push({ type: 'dash', racer: racer.id, x: k.x, y: k.y, z: k.z });
+  }
 
   // Drift mini-turbo in the arena for sharp jousting turns.
   const wantDrift = !k.air && k.spin <= 0 && input.handbrake;
@@ -379,12 +422,12 @@ function collideArenaCars(match) {
         const specA = ARENA_KARTS[ra.type];
         const specB = ARENA_KARTS[rb.type];
         const base = Math.min(48, closing * 0.85);
-        if (aFront > 0.35 || a.star > 0) {
-          const dmgB = base * specA.ramDamage * (a.star > 0 ? 2.4 : 1 + aFront * 0.7);
+        if (aFront > 0.35 || a.star > 0 || ra.dashActive > 0) {
+          const dmgB = base * specA.ramDamage * (a.star > 0 ? 2.4 : 1 + aFront * 0.7) * (ra.dashActive > 0 ? 1.45 : 1);
           damageRacer(match, rb, dmgB, 'ram', ra.id);
         }
-        if (bFront > 0.35 || b.star > 0) {
-          const dmgA = base * specB.ramDamage * (b.star > 0 ? 2.4 : 1 + bFront * 0.7);
+        if (bFront > 0.35 || b.star > 0 || rb.dashActive > 0) {
+          const dmgA = base * specB.ramDamage * (b.star > 0 ? 2.4 : 1 + bFront * 0.7) * (rb.dashActive > 0 ? 1.45 : 1);
           damageRacer(match, ra, dmgA, 'ram', rb.id);
         }
       }
@@ -422,8 +465,8 @@ function collideArenaCars(match) {
 }
 
 export function damageRacer(match, target, rawDmg, cause, attackerId) {
-  if (target.respawn > 0 || target.kart.safe > 0) return false;
-  if (target.kart.star > 0 && cause !== 'ram') return false;
+  if (target.eliminated || target.respawn > 0 || target.kart.safe > 0) return false;
+  if (target.kart.star > 0 && cause !== 'ram' && cause !== 'ring') return false;
   let dmg = Math.round(rawDmg);
   if (dmg <= 0) return false;
 
@@ -436,23 +479,42 @@ export function damageRacer(match, target, rawDmg, cause, attackerId) {
   }
 
   target.hp = Math.max(0, target.hp - dmg);
-  target.kart.safe = Math.max(target.kart.safe, 0.32);
+  if (cause !== 'ring') target.kart.safe = Math.max(target.kart.safe, 0.32);
   if (attackerId !== undefined && attackerId !== target.id && match.racers[attackerId]) {
     match.racers[attackerId].damageDealt += dmg;
     match.racers[attackerId].hitsLanded++;
   }
   match.events.push({ type: 'arenaHit', racer: target.id, by: attackerId, dmg, cause, x: target.kart.x, y: target.kart.y, z: target.kart.z });
 
+  if (match.crown && match.crown.holder === target.id && (dmg >= 12 || target.hp <= 0)) {
+    const a = match.random() * Math.PI * 2;
+    match.crown.holder = null;
+    match.crown.x = clamp(target.kart.x + Math.sin(a) * 6, -match.arena.radius + 8, match.arena.radius - 8);
+    match.crown.z = clamp(target.kart.z + Math.cos(a) * 6, -match.arena.radius + 8, match.arena.radius - 8);
+    match.crown.y = arenaFloorAt(match.arena, match.crown.x, match.crown.z) + 1.4;
+    match.events.push({ type: 'crownDrop', racer: target.id, x: match.crown.x, y: match.crown.y, z: match.crown.z });
+  }
+
   if (target.hp <= 0) {
     target.deaths++;
-    target.respawn = RESPAWN_TIME;
     target.item = target.spare = null;
     target.rolling = 0;
     target.shield = 0;
+    if (match.rule === 'elimination') {
+      target.lives = Math.max(0, target.lives - 1);
+      if (target.lives <= 0) {
+        target.eliminated = true;
+        target.respawn = 9999;
+      } else {
+        target.respawn = RESPAWN_TIME;
+      }
+    } else {
+      target.respawn = RESPAWN_TIME;
+    }
     if (attackerId !== undefined && attackerId !== target.id && match.racers[attackerId]) {
       match.racers[attackerId].kills++;
     }
-    match.events.push({ type: 'ko', racer: target.id, by: attackerId, cause, x: target.kart.x, y: target.kart.y, z: target.kart.z });
+    match.events.push({ type: 'ko', racer: target.id, by: attackerId, cause, eliminated: target.eliminated, x: target.kart.x, y: target.kart.y, z: target.kart.z });
   }
   return true;
 }
@@ -529,14 +591,14 @@ export function useArenaItem(match, racer) {
   }
 }
 
-function pickTarget(match, racer) {
+export function pickTarget(match, racer) {
   const k = racer.kart;
   const fx = Math.sin(k.yaw);
   const fz = Math.cos(k.yaw);
   let best = null;
   let bestScore = Infinity;
   for (const other of match.racers) {
-    if (other === racer || other.respawn > 0) continue;
+    if (other === racer || other.respawn > 0 || other.eliminated) continue;
     const dx = other.kart.x - k.x;
     const dz = other.kart.z - k.z;
     const d = Math.hypot(dx, dz);
@@ -560,6 +622,62 @@ function spawnProjectile(match, racer, kind, yaw, speed, dmg, target) {
     vx: Math.sin(yaw) * speed, vy: kind === 'cannon' ? 3.5 : 0, vz: Math.cos(yaw) * speed,
     speed, dmg, age: 0,
   });
+}
+
+function stepArenaCrownAndRing(match, dt) {
+  if (match.crown) {
+    const c = match.crown;
+    if (c.holder !== null) {
+      const r = match.racers[c.holder];
+      if (!r || r.respawn > 0 || r.eliminated) c.holder = null;
+      else {
+        r.score += dt;
+        c.x = r.kart.x;
+        c.y = r.kart.y + 2.3;
+        c.z = r.kart.z;
+      }
+    }
+    if (c.holder === null) {
+      const taker = match.racers.find((r) => !r.eliminated && r.respawn <= 0 && Math.hypot(r.kart.x - c.x, r.kart.z - c.z) < 3.4);
+      if (taker) {
+        c.holder = taker.id;
+        match.events.push({ type: 'crown', racer: taker.id, x: c.x, y: c.y, z: c.z });
+      }
+    }
+  }
+  if (match.rule === 'elimination') {
+    for (const r of match.racers) {
+      if (r.eliminated || r.respawn > 0) continue;
+      if (Math.hypot(r.kart.x, r.kart.z) > match.ringRadius) {
+        r.ringTick += dt;
+        if (r.ringTick >= 0.5) {
+          r.ringTick = 0;
+          damageRacer(match, r, 7, 'ring');
+        }
+      } else {
+        r.ringTick = 0;
+      }
+    }
+  }
+}
+
+function explodeBarrel(match, b, attackerId) {
+  b.wait = BARREL_RESPAWN;
+  match.events.push({ type: 'explode', kind: 'barrel', x: b.x, y: b.y + 1, z: b.z });
+  for (const near of match.racers) {
+    if (near.eliminated || near.respawn > 0) continue;
+    const dx = near.kart.x - b.x;
+    const dz = near.kart.z - b.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 9.5) {
+      const falloff = 1 - (d / 9.5) * 0.4;
+      damageRacer(match, near, 44 * falloff, 'barrel', attackerId);
+      if (d > 0.1) {
+        near.kart.vx += (dx / d) * 24 * falloff;
+        near.kart.vz += (dz / d) * 24 * falloff;
+      }
+    }
+  }
 }
 
 const WEAPON_KEYS = Object.keys(ARENA_WEAPONS);
@@ -596,12 +714,19 @@ function stepArenaPickups(match, dt) {
   for (const rep of match.repairs) {
     rep.wait = Math.max(0, rep.wait - dt);
     if (rep.wait > 0) continue;
-    const taker = match.racers.find((r) => r.respawn <= 0 && r.hp < r.maxHp && Math.hypot(r.kart.x - rep.x, r.kart.z - rep.z) < 2.6);
+    const taker = match.racers.find((r) => !r.eliminated && r.respawn <= 0 && r.hp < r.maxHp && Math.hypot(r.kart.x - rep.x, r.kart.z - rep.z) < 2.6);
     if (!taker) continue;
     rep.wait = REPAIR_RESPAWN;
     taker.hp = Math.min(taker.maxHp, taker.hp + 45);
     taker.kart.boost = Math.max(taker.kart.boost, 0.5);
     match.events.push({ type: 'repair', racer: taker.id, x: rep.x, y: rep.y, z: rep.z });
+  }
+
+  for (const b of match.barrels ?? []) {
+    b.wait = Math.max(0, b.wait - dt);
+    if (b.wait > 0) continue;
+    const hitter = match.racers.find((r) => !r.eliminated && r.respawn <= 0 && Math.hypot(r.kart.x - b.x, r.kart.z - b.z) < 2.4 && (Math.hypot(r.kart.vx, r.kart.vz) > 18 || r.dashActive > 0 || r.kart.star > 0));
+    if (hitter) explodeBarrel(match, b, hitter.id);
   }
 }
 
@@ -655,7 +780,13 @@ function stepArenaProjectiles(match, dt) {
       o.y = arenaFloorAt(arena, o.x, o.z) + 0.85;
     }
 
-    // Wall or obstacle hit.
+    // Wall, barrel or obstacle hit.
+    const hitBarrel = (match.barrels ?? []).find((b) => b.wait <= 0 && Math.hypot(o.x - b.x, o.z - b.z) < 2.2);
+    if (hitBarrel) {
+      explodeBarrel(match, hitBarrel, o.owner);
+      o.dead = true;
+      continue;
+    }
     if (Math.hypot(o.x, o.z) >= arena.radius - 0.8 || arena.obstacles.some((ob) => Math.hypot(o.x - ob.x, o.z - ob.z) < ob.r + 0.6 && o.y < ob.h)) {
       if (o.kind === 'cannon') explodeProjectile(match, o, 7.5);
       else o.dead = true;
@@ -705,6 +836,11 @@ function explodeProjectile(match, o, radius) {
 
 function rankArena(match) {
   const order = [...match.racers].sort((a, b) => {
+    if (match.rule === 'crown' && Math.abs(b.score - a.score) > 0.05) return b.score - a.score;
+    if (match.rule === 'elimination') {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+      if (b.lives !== a.lives) return b.lives - a.lives;
+    }
     if (b.kills !== a.kills) return b.kills - a.kills;
     if (a.deaths !== b.deaths) return a.deaths - b.deaths;
     return b.damageDealt - a.damageDealt;

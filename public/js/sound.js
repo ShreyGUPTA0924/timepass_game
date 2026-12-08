@@ -182,6 +182,12 @@ export function createSound() {
       [523, 659, 784].forEach((f, i) => tone(f, i * 0.06, 0.22, 0.22, 'triangle'));
     },
     repair: () => [523, 784, 1046].forEach((f, i) => tone(f, i * 0.055, 0.16, 0.22, 'sine')),
+    dash: () => {
+      whoosh(400, 3200, 0.28, 0.85);
+      tone(210, 0, 0.22, 0.24, 'sawtooth', 480);
+    },
+    crown: () => [587, 740, 880, 1175].forEach((f, i) => tone(f, i * 0.06, 0.22, 0.24, 'triangle')),
+    achieve: () => [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, i * 0.07, 0.26, 0.22, 'triangle')),
     thunder: () => {
       whoosh(480, 45, 1.4, 0.85);
       tone(65, 0.1, 1.2, 0.45, 'triangle', 32);

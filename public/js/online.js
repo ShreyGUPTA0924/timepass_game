@@ -9,11 +9,28 @@ import { poseAt } from './shared/track.js';
 const ROCKET_SPEED = 78;
 const FREEZE_SPEED = 86;
 
-export async function createRoom() {
-  const response = await fetch('/api/rooms', { method: 'POST' });
+export async function createRoom(options = {}) {
+  const response = await fetch('/api/rooms', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(options),
+  });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || 'Could not create a room. Try again.');
+  }
+  return (await response.json()).code;
+}
+
+export async function quickMatch(options = {}) {
+  const response = await fetch('/api/quickmatch', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || 'Matchmaking unavailable. Try Play with friends.');
   }
   return (await response.json()).code;
 }
@@ -102,7 +119,15 @@ export function joinRoom(code, choices, hooks) {
     });
     if (race.isArena) {
       s.r.forEach((r, i) => applyArenaRacer(race.racers[i], r));
+      if (typeof s.ring === 'number') race.ringRadius = s.ring;
+      if (s.cr && race.crown) {
+        race.crown.x = s.cr[0];
+        race.crown.y = s.cr[1];
+        race.crown.z = s.cr[2];
+        race.crown.holder = s.cr[3] < 0 ? null : s.cr[3];
+      }
       if (s.rep && race.repairs) applyBoxes(race.repairs, s.rep);
+      if (s.bar && race.barrels) applyBoxes(race.barrels, s.bar);
     } else {
       s.r.forEach((r, i) => applyRacer(race.racers[i], r));
       if (s.f && race.fuelCans) applyBoxes(race.fuelCans, s.f);

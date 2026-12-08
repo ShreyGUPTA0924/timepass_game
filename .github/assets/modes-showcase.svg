@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 280" width="100%" role="img" aria-label="Race Mode vs Battle Arena Showcase">
+  <defs>
+    <linearGradient id="panelL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10253f"/>
+      <stop offset="100%" stop-color="#193b63"/>
+    </linearGradient>
+    <linearGradient id="panelR" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2c121e"/>
+      <stop offset="100%" stop-color="#1a122e"/>
+    </linearGradient>
+    <path id="trackLoop" d="M 115,175 C 115,105 225,105 255,145 C 285,185 385,105 385,175 C 385,235 280,235 245,205 C 210,175 115,245 115,175 Z"/>
+  </defs>
+
+  <!-- Left Card: Race Mode -->
+  <rect x="10" y="10" width="475" height="260" rx="16" fill="url(#panelL)" stroke="#22e6ff" stroke-width="2"/>
+  <text x="36" y="46" font-family="Trebuchet MS, sans-serif" font-size="22" font-weight="900" fill="#22e6ff">🏎️ GRAND PRIX &amp; TIME TRIAL</text>
+  <text x="36" y="70" font-family="Segoe UI, sans-serif" font-size="13" fill="#d8ebff">Drift Mini-Turbos · Air Tricks · Fuel Strategy · Weather · Ghost Replay</text>
+
+  <use href="#trackLoop" fill="none" stroke="#0c1c30" stroke-width="24" stroke-linejoin="round"/>
+  <use href="#trackLoop" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+  <use href="#trackLoop" fill="none" stroke="#22e6ff" stroke-width="3" stroke-dasharray="10 10">
+    <animate attributeName="stroke-dashoffset" from="0" to="-40" dur="1.2s" repeatCount="indefinite"/>
+  </use>
+
+  <!-- Animated Kart & Cyan Ghost Dot -->
+  <circle r="7" fill="#4de8ff" opacity="0.6">
+    <animateMotion dur="4.2s" begin="0.3s" repeatCount="indefinite"><mpath href="#trackLoop"/></animateMotion>
+  </circle>
+  <circle r="8" fill="#ffc83d" stroke="#16324a" stroke-width="2.5">
+    <animateMotion dur="4.2s" repeatCount="indefinite"><mpath href="#trackLoop"/></animateMotion>
+  </circle>
+
+  <!-- Right Card: Battle Arena Mode -->
+  <rect x="515" y="10" width="475" height="260" rx="16" fill="url(#panelR)" stroke="#ff521b" stroke-width="2"/>
+  <text x="541" y="46" font-family="Trebuchet MS, sans-serif" font-size="22" font-weight="900" fill="#ff8a1f">⚔️ BATTLE ARENA COMBAT</text>
+  <text x="541" y="70" font-family="Segoe UI, sans-serif" font-size="13" fill="#ffd9cc">Spear Lunge · Missiles &amp; Cannons · Crown Hunt · Shrinking Ring</text>
+
+  <!-- Radar & shrinking hazard ring -->
+  <circle cx="752" cy="170" r="76" fill="#150d1c" stroke="#ff521b" stroke-width="3"/>
+  <circle cx="752" cy="170" r="68" fill="none" stroke="#ff2f2f" stroke-width="2" stroke-dasharray="6 4">
+    <animate attributeName="r" values="70;38;70" dur="5s" repeatCount="indefinite"/>
+  </circle>
+  <!-- Obstacles -->
+  <circle cx="720" cy="145" r="7" fill="#6f6b85"/>
+  <circle cx="784" cy="195" r="7" fill="#6f6b85"/>
+  <rect x="745" y="122" width="12" height="12" rx="2" fill="#22c55e"/>
+  <circle cx="752" cy="170" r="9" fill="none" stroke="#ffc83d" stroke-width="2">
+    <animate attributeName="r" values="6;20;6" dur="1.8s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.1;1" dur="1.8s" repeatCount="indefinite"/>
+  </circle>
+  <!-- Moving combat rigs -->
+  <circle cx="715" cy="185" r="7" fill="#22e6ff" stroke="#fff" stroke-width="2">
+    <animate attributeName="cx" values="715;755;790;730;715" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="cy" values="185;140;175;205;185" dur="4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="790" cy="150" r="7" fill="#ff4a1f" stroke="#fff" stroke-width="2">
+    <animate attributeName="cx" values="790;740;710;765;790" dur="4s" repeatCount="indefinite"/>
+    <animate attributeName="cy" values="150;195;160;135;150" dur="4s" repeatCount="indefinite"/>
+  </circle>
+</svg>
