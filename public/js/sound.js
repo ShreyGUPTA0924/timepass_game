@@ -169,6 +169,19 @@ export function createSound() {
       whoosh(2400, 60, 0.9, 1);
       tone(120, 0, 0.5, 0.5, 'sine', 30);
     },
+    cannon: () => {
+      whoosh(1200, 70, 0.45, 0.7);
+      tone(140, 0, 0.35, 0.45, 'sawtooth', 40);
+    },
+    ram: () => {
+      whoosh(1800, 120, 0.25, 0.6);
+      tone(220, 0, 0.2, 0.35, 'square', 85);
+    },
+    ko: () => {
+      whoosh(2800, 50, 1.0, 1);
+      [523, 659, 784].forEach((f, i) => tone(f, i * 0.06, 0.22, 0.22, 'triangle'));
+    },
+    repair: () => [523, 784, 1046].forEach((f, i) => tone(f, i * 0.055, 0.16, 0.22, 'sine')),
     thunder: () => {
       whoosh(480, 45, 1.4, 0.85);
       tone(65, 0.1, 1.2, 0.45, 'triangle', 32);

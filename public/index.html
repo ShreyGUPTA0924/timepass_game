@@ -13,15 +13,16 @@
 
   <div id="hud" hidden>
     <div class="times">
-      <div class="lap">Lap <b id="lap">–</b></div>
+      <div class="lap"><span id="lapLabel">Lap</span> <b id="lap">–</b></div>
       <div class="time" id="time">0:00.00</div>
-      <div class="sub">Last <span id="last">–</span></div>
-      <div class="sub">Best <span id="best">–</span></div>
+      <div class="sub" id="sub1">Last <span id="last">–</span></div>
+      <div class="sub" id="sub2">Best <span id="best">–</span></div>
     </div>
     <div id="place"><b id="rank">1</b><sup id="rankSuffix">st</sup> <span id="rankOf"></span></div>
     <div id="itemBox"><div id="item"></div><div id="itemName"></div><div id="spareBox" title="Spare item: E or Tab to swap"><div id="spare"></div><div class="keyHint">E</div></div></div>
     <div id="feed"></div>
     <canvas id="map"></canvas>
+    <div id="hpGauge" hidden><span id="hpLabel">🛡️ <b id="hpText">100/100</b></span><div><i id="hpBar"></i></div></div>
     <div id="fuelGauge" hidden><span id="fuelLabel">⛽ <b id="fuelText">100%</b></span><div><i id="fuelBar"></i></div></div>
     <div class="speed"><b id="speed">0</b><span>km/h</span></div>
     <div id="notice" role="status"></div>
@@ -66,7 +67,7 @@
   <div id="results" class="panel" hidden>
     <h2 id="resultTitle"></h2>
     <table>
-      <thead><tr><th></th><th>Driver</th><th>Kart</th><th id="resultCol4">Time</th><th>Hits</th></tr></thead>
+      <thead><tr><th></th><th>Driver</th><th>Kart</th><th id="resultCol4">Time</th><th id="resultCol5">Hits</th></tr></thead>
       <tbody id="resultRows"></tbody>
     </table>
     <p id="resultBest"></p>
@@ -82,7 +83,13 @@
   <div id="start">
     <header>
       <div>
-        <h1>KartHero</h1>
+        <div class="brandRow">
+          <h1>KartHero</h1>
+          <div id="modeSwitch" class="modeSwitch" role="group" aria-label="Game Mode">
+            <button class="alt smallBtn" data-gamemode="race" aria-pressed="true">🏎️ Race</button>
+            <button class="alt smallBtn" data-gamemode="arena" aria-pressed="false">⚔️ Arena</button>
+          </div>
+        </div>
         <p id="startText">Loading…</p>
       </div>
       <div class="headerActions">
@@ -102,15 +109,17 @@
     </header>
     <div id="choices" hidden>
       <section>
-        <h3>Map</h3>
+        <h3 id="mapTitle">Map</h3>
         <div class="cards" id="tracks" role="group" aria-label="Map"></div>
+        <div class="cards" id="arenas" role="group" aria-label="Arena" hidden></div>
       </section>
       <section>
         <div class="secHead">
-          <h3>Kart <span id="kartBlurb"></span></h3>
+          <h3><span id="vehTitle">Kart</span> <span id="kartBlurb"></span></h3>
           <button id="openCustom" class="alt smallBtn">🎨 Customize</button>
         </div>
         <div class="cards" id="karts" role="group" aria-label="Kart"></div>
+        <div class="cards" id="arenaKarts" role="group" aria-label="Battle Rig" hidden></div>
       </section>
       <section class="flagRow">
         <h3>Flag</h3>
@@ -123,7 +132,7 @@
           <span class="label">Weather</span>
           <div id="weathers" class="pillRow"></div>
         </div>
-        <div class="envGroup">
+        <div class="envGroup" id="fuelGroup">
           <span class="label">Fuel</span>
           <button id="fuelToggle" class="alt smallBtn" aria-pressed="true">⛽ On</button>
         </div>

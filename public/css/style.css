@@ -33,6 +33,16 @@ button { font-family: inherit; font-weight: 700; cursor: pointer; }
 #fuelGauge.warn i { background: #ffc83d; }
 #fuelGauge.low i { background: #ff4a3d; animation: blink 0.5s infinite alternate; }
 #fuelGauge.refuel i { background: #62ffae; }
+#hpGauge { position: absolute; left: 20px; bottom: 138px; width: 210px; text-align: left; font-size: 15px; font-variant-numeric: tabular-nums; }
+#hpGauge div { height: 14px; margin-top: 4px; border-radius: 7px; border: 2px solid rgb(255 255 255 / 70%); background: rgb(22 50 74 / 70%); overflow: hidden; }
+#hpGauge i { display: block; height: 100%; background: #3dff8f; transition: width 0.08s linear; }
+#hpGauge.low i { background: #ff4a3d; animation: blink 0.45s infinite alternate; }
+#hpGauge.shielded i { background: #38b6ff; }
+body.touch #hpGauge { left: 16px; top: 88px; bottom: auto; width: 150px; }
+.brandRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.modeSwitch { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgb(22 50 74 / 75%); border: 2px solid rgb(255 255 255 / 35%); }
+.modeSwitch .smallBtn[aria-pressed=true] { background: var(--sun); color: var(--ink); border-color: transparent; }
+body.arena [data-mode=cup], body.arena [data-mode=free], body.arena #fuelGroup { display: none; }
 @keyframes blink { from { opacity: 0.45; } to { opacity: 1; } }
 
 .speed { position: absolute; right: 24px; bottom: 20px; text-align: right; font-variant-numeric: tabular-nums; }

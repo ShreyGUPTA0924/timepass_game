@@ -1,19 +1,20 @@
-// Compact messages sent many times a second, shared by browser and server.
+// Compact messages sent many times a second, shared by browser and server for both Race and Arena modes.
 import { ITEMS } from './items.js';
+import { ARENA_WEAPONS } from './arena.js';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 export const MAX_PLAYERS = 6;
 export const BOT_CHOICES = ['none', 'easy', 'smart'];
-export const SEND_MS = 50; // 20 Hz updates
+export const SEND_MS = 50;
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const ITEM_KEYS = Object.keys(ITEMS);
-const KINDS = ['rocket', 'mine', 'oil', 'freeze', 'disc', 'fake'];
+const ARENA_ITEM_KEYS = Object.keys(ARENA_WEAPONS);
+const KINDS = ['rocket', 'mine', 'oil', 'freeze', 'disc', 'fake', 'missile', 'cannon', 'scatter'];
 const FLAGS = ['air', 'offroad', 'skidding', 'boost', 'burning', 'fall', 'launch', 'hot', 'star', 'frozen', 'drifting', 'tricking', 'drafting', 'refueling'];
 const KART_LENGTH = 11;
 
-/** A kart as numbers: position, heading, velocity, steering, fuel, driftTier, flags. */
 export function packKart(k) {
   const on = [
     k.air, k.offroad, k.skidding, k.boost > 0, k.burning, k.fall > 0, k.launch > 0, k.burnout > 2.3,
@@ -29,7 +30,6 @@ export function packKart(k) {
   ];
 }
 
-/** Back to named fields, or null if it isn't a believable kart. */
 export function unpackKart(a) {
   if (!Array.isArray(a) || a.length !== KART_LENGTH) return null;
   if (!a.every((v) => typeof v === 'number' && Math.abs(v) < 5000)) return null;
@@ -46,14 +46,13 @@ export function unpackKart(a) {
 }
 
 export function packObject(o) {
-  return [o.id, KINDS.indexOf(o.kind), o.owner, o.target ?? -1, r2(o.x), r2(o.y), r2(o.z), r3(o.yaw), r3(o.slope ?? 0), r3(o.bank ?? 0), r2(o.distance), r2(o.lateral), r2(o.age)];
+  return [o.id, KINDS.indexOf(o.kind), o.owner, o.target ?? -1, r2(o.x), r2(o.y), r2(o.z), r3(o.yaw), r3(o.slope ?? 0), r3(o.bank ?? 0), r2(o.distance ?? 0), r2(o.lateral ?? 0), r2(o.age ?? 0)];
 }
 
 export function unpackObject([id, kind, owner, target, x, y, z, yaw, slope, bank, distance, lateral, age]) {
   return { id, kind: KINDS[kind], owner, target: target < 0 ? null : target, x, y, z, yaw, slope, bank, distance, lateral, age };
 }
 
-/** Everything about a racer that isn't its kart. */
 export function packRacer(r) {
   return [r.rank, r.laps.lap, ITEM_KEYS.indexOf(r.item), r.charges, r2(r.rolling), r2(r.shield), r.finished ? r2(r.time) : 0, r.hitsLanded, ITEM_KEYS.indexOf(r.spare), r.spareCharges];
 }
@@ -74,7 +73,25 @@ export function applyRacer(r, [rank, lap, item, charges, rolling, shield, time, 
   }
 }
 
-/** Boxes/cans that are waiting to come back, as [index, seconds]. */
+export function packArenaRacer(r) {
+  return [r.rank, Math.round(r.hp), Math.round(r.shield), r2(r.respawn), r.kills, r.deaths, r.damageDealt, ARENA_ITEM_KEYS.indexOf(r.item), r.charges, r2(r.rolling), ARENA_ITEM_KEYS.indexOf(r.spare), r.spareCharges];
+}
+
+export function applyArenaRacer(r, [rank, hp, shield, respawn, kills, deaths, damageDealt, item, charges, rolling, spare = -1, spareCharges = 0]) {
+  r.rank = rank;
+  r.hp = hp;
+  r.shield = shield;
+  r.respawn = respawn;
+  r.kills = kills;
+  r.deaths = deaths;
+  r.damageDealt = damageDealt;
+  r.item = ARENA_ITEM_KEYS[item] ?? null;
+  r.charges = charges;
+  r.rolling = rolling;
+  r.spare = ARENA_ITEM_KEYS[spare] ?? null;
+  r.spareCharges = spareCharges;
+}
+
 export const packBoxes = (boxes) => boxes.flatMap((b, i) => (b.wait > 0 ? [[i, r2(b.wait)]] : []));
 
 export function applyBoxes(boxes, list) {

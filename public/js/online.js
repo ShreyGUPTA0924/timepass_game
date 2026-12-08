@@ -1,8 +1,9 @@
-// The browser's side of an online room: joining, the lobby, spectators, and swapping race reports.
+// The browser's side of an online room: supports both Race and Battle Arena modes.
 import { connectToRoom } from './net.js';
 import { createClock, createTrackedKart } from './smoothing.js';
-import { PROTOCOL, SEND_MS, applyBoxes, applyRacer, packKart, unpackKart, unpackObject } from './shared/wire.js';
+import { PROTOCOL, SEND_MS, applyArenaRacer, applyBoxes, applyRacer, packKart, unpackKart, unpackObject } from './shared/wire.js';
 import { locate } from './shared/kart.js';
+import { arenaSurface } from './shared/arena.js';
 import { poseAt } from './shared/track.js';
 
 const ROCKET_SPEED = 78;
@@ -95,13 +96,19 @@ export function joinRoom(code, choices, hooks) {
     lastSnapshot = now;
     goAt = s.c > 0 ? s.n + s.c * 1000 : goAt ?? s.n;
     if (!race) return;
+    if (typeof s.tl === 'number') race.timeLeft = s.tl;
     s.k.forEach(([from, time, ...packed], i) => {
       if (race.racers[i] !== mine) karts[i].add(from, time, packed, now);
     });
-    s.r.forEach((r, i) => applyRacer(race.racers[i], r));
+    if (race.isArena) {
+      s.r.forEach((r, i) => applyArenaRacer(race.racers[i], r));
+      if (s.rep && race.repairs) applyBoxes(race.repairs, s.rep);
+    } else {
+      s.r.forEach((r, i) => applyRacer(race.racers[i], r));
+      if (s.f && race.fuelCans) applyBoxes(race.fuelCans, s.f);
+    }
     race.objects = s.o.map(unpackObject);
     applyBoxes(race.boxes, s.b);
-    if (s.f && race.fuelCans) applyBoxes(race.fuelCans, s.f);
     if (s.e) hooks.onEvents(s.e);
   }
 
@@ -113,10 +120,15 @@ export function joinRoom(code, choices, hooks) {
       air: false, fall: 0, spin: 0, boost: 0, burnout: 0, burning: false,
       drifting: 0, driftTime: 0, driftTier: 0, star: on.star ? 1 : 0, frozen: on.frozen ? 1 : 0,
     });
-    mine.kart.road = locate(race.track, k.x, k.z, -1);
+    if (race.isArena) {
+      mine.kart.road = arenaSurface(race.arena, k.x, k.z, k.yaw);
+      if (typeof msg.timeLeft === 'number') race.timeLeft = msg.timeLeft;
+    } else {
+      mine.kart.road = locate(race.track, k.x, k.z, -1);
+      Object.assign(mine.laps, { lap: msg.lap, sector: msg.sector });
+    }
     mine.kart.y = mine.kart.road.y;
     mine.kart.speed = k.vx * Math.sin(k.yaw) + k.vz * Math.cos(k.yaw);
-    Object.assign(mine.laps, { lap: msg.lap, sector: msg.sector });
     race.countdown = 0;
     race.time = msg.time;
     hooks.onSync();
@@ -149,19 +161,21 @@ export function joinRoom(code, choices, hooks) {
         reopenedAt = now;
         conn.reopen();
       }
+      const worldRef = race.isArena ? race.arena : race.track;
       race.racers.forEach((r, i) => {
-        if (r !== mine) karts[i].apply(r.kart, race.track, now, dt);
+        if (r !== mine) karts[i].apply(r.kart, worldRef, now, dt, Boolean(race.isArena));
       });
       for (const o of race.objects) {
         o.age += dt;
-        if (o.kind === 'rocket' || o.kind === 'freeze') {
+        if (!race.isArena && (o.kind === 'rocket' || o.kind === 'freeze')) {
           const speed = o.kind === 'freeze' ? FREEZE_SPEED : ROCKET_SPEED;
           o.distance = (o.distance + speed * dt) % race.track.length;
           const p = poseAt(race.track, o.distance, o.lateral ?? 0);
           Object.assign(o, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, slope: p.slope });
-        } else if (o.kind === 'disc') {
-          o.x += Math.sin(o.yaw) * 72 * dt;
-          o.z += Math.cos(o.yaw) * 72 * dt;
+        } else if (o.kind === 'disc' || o.kind === 'missile' || o.kind === 'scatter' || o.kind === 'cannon') {
+          const spd = o.kind === 'cannon' ? 80 : o.kind === 'scatter' ? 76 : 72;
+          o.x += Math.sin(o.yaw) * spd * dt;
+          o.z += Math.cos(o.yaw) * spd * dt;
         }
       }
       sendIn -= dt * 1000;

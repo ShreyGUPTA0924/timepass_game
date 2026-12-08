@@ -1,5 +1,6 @@
-// Smooth movement for karts driven elsewhere using Hermite interpolation and adaptive jitter delay.
+// Smooth movement for karts driven elsewhere (both Race and Arena modes).
 import { locate } from './shared/kart.js';
+import { arenaSurface } from './shared/arena.js';
 import { SEND_MS, unpackKart } from './shared/wire.js';
 
 const MIN_DELAY = 95;
@@ -47,7 +48,7 @@ export function createTrackedKart() {
       reports.push({ time, kart });
       if (reports.length > KEEP) reports.shift();
     },
-    apply(kart, track, now, dt) {
+    apply(kart, trackOrArena, now, dt, isArena = false) {
       if (!reports.length) return;
       const want = Math.max(MIN_DELAY, Math.min(MAX_DELAY, SEND_MS + late + MARGIN));
       delay += Math.max(-25 * dt, Math.min(90 * dt, want - delay));
@@ -112,7 +113,7 @@ export function createTrackedKart() {
         fall: on.fall ? kart.fall + dt : 0,
         spin: Math.max(0, kart.spin - dt),
       });
-      kart.road = locate(track, x, z, jumped ? -1 : kart.road.index);
+      kart.road = isArena ? arenaSurface(trackOrArena, x, z, yaw) : locate(trackOrArena, x, z, jumped ? -1 : kart.road.index);
     },
   };
 }

@@ -1,5 +1,7 @@
-// Everything drawn over the 3D view: position, laps, fuel, item, drift/draft, minimap, feed, results.
+// HUD for both Race Mode and Battle Arena Mode: position, laps/KOs, HP/fuel, weapons, minimap/radar & results.
 import { KARTS } from './shared/karts.js';
+import { ARENA_KARTS } from './shared/arenaKarts.js';
+import { ARENA_WEAPONS, arenaStandings } from './shared/arena.js';
 import { BURNOUT, overheated } from './shared/kart.js';
 import { ITEMS, rocketWarning } from './shared/items.js';
 import { standings } from './shared/race.js';
@@ -12,7 +14,8 @@ const set = (id, text) => {
 export const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
 
 export function formatTime(seconds) {
-  const cs = Math.floor(seconds * 100 + 1e-6);
+  const s = Math.max(0, seconds);
+  const cs = Math.floor(s * 100 + 1e-6);
   const m = Math.floor(cs / 6000);
   return `${m}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 }
@@ -22,12 +25,18 @@ const bolt = (x) => `<path transform="translate(${x} 0)" d="M36 4 14 36h14l-6 24
 export const ICONS = {
   nitro: svg(bolt(1)),
   triple: svg(`<g transform="translate(-13 8) scale(.75)">${bolt(0)}</g><g transform="translate(5 4) scale(.85)">${bolt(0)}</g><g transform="translate(26 8) scale(.75)">${bolt(0)}</g>`),
-  rocket: svg('<g transform="rotate(45 32 32)"><path d="M32 2c9 9 11 20 11 30v14H21V32C21 22 23 11 32 2z" fill="#f7f5ee" stroke="#16324a" stroke-width="3"/><path d="M32 2c6 6 8.600 12 9.800 18H22.200C23.400 14 26 8 32 2z" fill="#e8352e"/><path d="M21 34 10 48l11-2zM43 34l11 14-11-2z" fill="#e8352e"/><path d="M25 48h14l-7 14z" fill="#ff9d1e"/></g>'),
+  rocket: svg('<g transform="rotate(45 32 32)"><path d="M32 2c9 9 11 20 11 30v14H21V32C21 22 23 11 32 2z" fill="#f7f5ee" stroke="#16324a" stroke-width="3"/><path d="M32 2c6 6 8.6 12 9.8 18H22.2C23.4 14 26 8 32 2z" fill="#e8352e"/><path d="M21 34 10 48l11-2zM43 34l11 14-11-2z" fill="#e8352e"/><path d="M25 48h14l-7 14z" fill="#ff9d1e"/></g>'),
+  missile: svg('<g transform="rotate(45 32 32)"><path d="M32 2c9 9 11 20 11 30v14H21V32C21 22 23 11 32 2z" fill="#f7f5ee" stroke="#16324a" stroke-width="3"/><path d="M32 2c6 6 8.6 12 9.8 18H22.2C23.4 14 26 8 32 2z" fill="#e8352e"/><path d="M25 48h14l-7 14z" fill="#ff9d1e"/></g>'),
+  scatter: svg('<g transform="translate(-10 6) scale(.72) rotate(35 32 32)"><path d="M32 4c8 8 10 18 10 28v14H22V32c0-10 2-20 10-28z" fill="#ffc83d" stroke="#7a4b00" stroke-width="3"/></g><g transform="translate(14 4) scale(.72) rotate(52 32 32)"><path d="M32 4c8 8 10 18 10 28v14H22V32c0-10 2-20 10-28z" fill="#ff6a10" stroke="#7a2a00" stroke-width="3"/></g>'),
+  cannon: svg('<circle cx="32" cy="36" r="18" fill="#252830" stroke="#cdd4dc" stroke-width="4"/><path d="M42 20 52 10" stroke="#ffc83d" stroke-width="5" stroke-linecap="round"/><circle cx="53" cy="9" r="5" fill="#ff521b"/>'),
   mine: svg('<path d="M32 10v8M14 18l6 6M50 18l-6 6" stroke="#c9d0d8" stroke-width="5" stroke-linecap="round"/><path d="M14 42a18 18 0 0 1 36 0z" fill="#4a515b"/><rect x="6" y="40" width="52" height="13" rx="6" fill="#ffc83d"/><circle cx="32" cy="32" r="5" fill="#ff2a1f"/>'),
   oil: svg('<path d="M32 6c9 13 16 21 16 31a16 16 0 0 1-32 0C16 27 23 19 32 6z" fill="#1b1628" stroke="#b48cff" stroke-width="3"/><path d="M24 38a8 8 0 0 0 7 9" stroke="#2fd0c0" stroke-width="4" fill="none" stroke-linecap="round"/>'),
   shield: svg('<path d="M32 5 54 13v17c0 14-9 24-22 29C19 54 10 44 10 30V13z" fill="#2f9bff" stroke="#e7f5ff" stroke-width="4"/><path d="M32 12v40c-9-4-15-12-15-22V18z" fill="#8fd0ff"/>'),
+  armor: svg('<path d="M32 5 54 13v17c0 14-9 24-22 29C19 54 10 44 10 30V13z" fill="#2fb8ff" stroke="#ffffff" stroke-width="4"/><path d="M24 28h16M32 20v16" stroke="#fff" stroke-width="5" stroke-linecap="round"/>'),
   pulse: svg('<g fill="none" stroke-width="5"><circle cx="32" cy="32" r="7" fill="#fff" stroke="#58e6ff"/><circle cx="32" cy="32" r="17" stroke="#58e6ff"/><circle cx="32" cy="32" r="27" stroke="#b48cff"/></g>'),
+  shock: svg('<g fill="none" stroke-width="5"><circle cx="32" cy="32" r="8" fill="#ffc83d" stroke="#ff521b"/><circle cx="32" cy="32" r="19" stroke="#22e6ff"/><circle cx="32" cy="32" r="28" stroke="#ffc83d"/></g>'),
   star: svg('<path d="M32 5l8.3 17.5 19.2 2.5-14 13.4 3.5 19.1L32 48.2 15 57.5l3.5-19.1-14-13.4 19.2-2.5z" fill="#ffe94d" stroke="#b96b00" stroke-width="3" stroke-linejoin="round"/>'),
+  overdrive: svg('<path d="M32 6l18 20-8 4 10 24-20-12-20 12 10-24-8-4z" fill="#ff4a1f" stroke="#ffc83d" stroke-width="3" stroke-linejoin="round"/>'),
   freeze: svg('<g stroke="#aef0ff" stroke-width="4" stroke-linecap="round"><path d="M32 6v52M10 19l44 26M54 19L10 45"/><circle cx="32" cy="32" r="8" fill="#2fb8ff" stroke="#fff"/></g>'),
   disc: svg('<circle cx="32" cy="32" r="24" fill="#1fb8ff" stroke="#ffc83d" stroke-width="6"/><circle cx="32" cy="32" r="9" fill="#fff"/>'),
   fake: svg('<polygon points="32,6 54,19 54,45 32,58 10,45 10,19" fill="#ff4a3d" stroke="#ffc83d" stroke-width="3"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-size="26" font-weight="900">!</text>'),
@@ -36,7 +45,8 @@ export const ICONS = {
 
 export function createHud() {
   let notice = { text: '', until: 0 };
-  const names = Object.keys(ITEMS);
+  const raceNames = Object.keys(ITEMS);
+  const arenaNames = Object.keys(ARENA_WEAPONS);
   let icon = '';
   let spareIcon = '';
   let map = null;
@@ -78,29 +88,44 @@ export function createHud() {
       renderFeed();
     },
     start(race) {
-      map = createMinimap(race.track);
+      map = race.isArena ? createArenaRadar(race.arena) : createMinimap(race.track);
       const alone = race.racers.length === 1;
       $('place').hidden = alone;
       $('itemBox').hidden = $('itemTouch').hidden = $('spareTouch').hidden = race.boxes.length === 0;
-      $('fuelGauge').hidden = !race.fuelEnabled || race.track.straight;
+      $('fuelGauge').hidden = Boolean(race.isArena) || !race.fuelEnabled || race.track?.straight;
+      $('hpGauge').hidden = !race.isArena;
       $('results').hidden = true;
       notice.until = 0;
       feedItems = [];
       renderFeed();
     },
     update(race, me, wrongWay, colors) {
-      const { kart, laps } = me;
-      const total = race.totalLaps;
-      set('lap', total === Infinity ? laps.lap || '–' : `${Math.min(total, Math.max(1, laps.lap))}/${total}`);
-      set('time', formatTime(total === Infinity ? laps.lapTime : (me.time ?? race.time)));
-      set('last', laps.last === null ? '–' : formatTime(laps.last));
-      set('best', laps.best === null ? '–' : formatTime(laps.best));
+      const { kart } = me;
+      if (race.isArena) {
+        set('lapLabel', 'KOs');
+        set('lap', `${me.kills} / ${race.koLimit}`);
+        set('time', formatTime(race.timeLeft));
+        set('sub1', `Deaths ${me.deaths}`);
+        set('sub2', `Dmg ${Math.round(me.damageDealt)}`);
+        const hpPct = Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100));
+        $('hpBar').style.width = `${hpPct}%`;
+        $('hpGauge').className = hpPct <= 25 ? 'low' : me.shield > 0 ? 'shielded' : '';
+        set('hpText', `${Math.round(me.hp)}/${me.maxHp}${me.shield > 0 ? ` +${Math.round(me.shield)}` : ''}`);
+      } else {
+        const { laps } = me;
+        const total = race.totalLaps;
+        set('lapLabel', 'Lap');
+        set('lap', total === Infinity ? laps.lap || '–' : `${Math.min(total, Math.max(1, laps.lap))}/${total}`);
+        set('time', formatTime(total === Infinity ? laps.lapTime : (me.time ?? race.time)));
+        set('sub1', `Last ${laps.last === null ? '–' : formatTime(laps.last)}`);
+        set('sub2', `Best ${laps.best === null ? '–' : formatTime(laps.best)}`);
+      }
+
       set('rank', me.rank);
       set('rankSuffix', ordinal(me.rank).replace(/\d+/, ''));
       set('rankOf', `/ ${race.racers.length}`);
       set('speed', Math.round(Math.abs(kart.speed) * 3));
 
-      // Fuel gauge.
       if (!$('fuelGauge').hidden) {
         const fuel = Math.round(kart.fuel ?? 100);
         $('fuelBar').style.width = `${fuel}%`;
@@ -108,7 +133,6 @@ export function createHud() {
         set('fuelText', kart.refueling ? `REFUEL ${fuel}%` : fuel <= 0 ? 'EMPTY!' : `${fuel}%`);
       }
 
-      // Burnout OR Drift mini-turbo meter.
       const charging = kart.burnout > 0;
       const drifting = !charging && kart.drifting !== 0;
       $('burnout').hidden = !charging && !drifting;
@@ -124,16 +148,18 @@ export function createHud() {
         set('burnoutText', ['Drifting', 'Mini-Turbo!', 'Super Turbo!', 'ULTRA TURBO!'][kart.driftTier ?? 0]);
       }
 
-      const rolled = me.rolling > 0 ? names[Math.floor(performance.now() / 80) % names.length] : null;
+      const pool = race.isArena ? arenaNames : raceNames;
+      const dict = race.isArena ? ARENA_WEAPONS : ITEMS;
+      const rolled = me.rolling > 0 ? pool[Math.floor(performance.now() / 80) % pool.length] : null;
       showItem(rolled && !me.item ? rolled : (me.item ?? ''));
       showSpare(rolled && me.item ? rolled : (me.spare ?? ''));
       $('spareBox').classList.toggle('ready', Boolean(me.spare));
       $('spareTouch').classList.toggle('ready', Boolean(me.spare));
       $('itemBox').classList.toggle('ready', Boolean(me.item));
       $('itemTouch').classList.toggle('ready', Boolean(me.item));
-      set('itemName', me.item ? ITEMS[me.item].name + (me.charges > 1 ? ` ×${me.charges}` : '') : '');
+      set('itemName', me.item ? (dict[me.item]?.name ?? me.item) + (me.charges > 1 ? ` ×${me.charges}` : '') : '');
 
-      const rocket = rocketWarning(race, me);
+      const rocket = race.isArena ? null : rocketWarning(race, me);
       $('warning').hidden = rocket === null || me.finished;
       if (rocket !== null) {
         const threat = race.objects.find((o) => o.kind === 'rocket' && o.target === me.id);
@@ -142,12 +168,37 @@ export function createHud() {
       }
 
       const now = performance.now();
-      set('notice', wrongWay ? 'Wrong way!' : kart.frozen > 0 ? 'FROZEN!' : now < notice.until ? notice.text : '');
+      const statusMsg = race.isArena && me.respawn > 0
+        ? `Respawning in ${me.respawn.toFixed(1)}s…`
+        : wrongWay ? 'Wrong way!' : kart.frozen > 0 ? 'FROZEN!' : now < notice.until ? notice.text : '';
+      set('notice', statusMsg);
       renderFeed();
       map?.draw(race, me, colors);
       return rocket;
     },
     results(race, me, { online = false, over = !online, cupStandings = null, cupProgress = null } = {}) {
+      if (race.isArena) {
+        const order = arenaStandings(race);
+        const rows = order.map((r) => {
+          const row = document.createElement('tr');
+          if (r === me) row.className = 'me';
+          for (const value of [ordinal(r.rank), r.name, ARENA_KARTS[r.type]?.name ?? r.type, `${r.kills} KOs / ${r.deaths} D`, `${Math.round(r.damageDealt)} dmg`]) {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.append(cell);
+          }
+          return row;
+        });
+        $('resultRows').replaceChildren(...rows);
+        set('resultCol4', 'KOs / D');
+        set('resultCol5', 'Damage');
+        set('resultTitle', me.rank === 1 ? '🏆 Arena Champion!' : `Arena Finished ${ordinal(me.rank)}`);
+        set('resultBest', `Your KOs: ${me.kills} · Damage Dealt: ${Math.round(me.damageDealt)}`);
+        $('results').hidden = false;
+        return;
+      }
+
+      set('resultCol5', 'Hits');
       const order = cupStandings ?? standings(race);
       const rows = order.map((r) => {
         const row = document.createElement('tr');
@@ -247,6 +298,56 @@ function createMinimap(track) {
       for (const o of race.objects) if (o.kind === 'rocket' || o.kind === 'freeze') dot(o.x, o.z, 2.5, o.kind === 'freeze' ? '#58e6ff' : '#ff2a1f', '#fff');
       for (const r of race.racers) if (r !== me) dot(r.kart.x, r.kart.z, 4.5, colors[r.id], '#16324a');
       dot(me.kart.x, me.kart.z, 6.5, colors[me.id], '#fff');
+    },
+  };
+}
+
+function createArenaRadar(arena) {
+  const canvas = $('map');
+  const size = 170;
+  const ratio = Math.min(2, devicePixelRatio || 1);
+  canvas.width = canvas.height = size * ratio;
+  const c = canvas.getContext('2d');
+  const k = (size - 20) / (arena.radius * 2);
+  const at = (x, z) => [size / 2 - x * k, size / 2 - z * k];
+
+  const base = document.createElement('canvas');
+  base.width = base.height = size * ratio;
+  const b = base.getContext('2d');
+  b.scale(ratio, ratio);
+  b.fillStyle = 'rgba(22,50,74,.75)';
+  b.beginPath();
+  b.arc(size / 2, size / 2, arena.radius * k, 0, Math.PI * 2);
+  b.fill();
+  b.lineWidth = 3;
+  b.strokeStyle = arena.theme.accent;
+  b.stroke();
+  b.fillStyle = 'rgba(255,255,255,.45)';
+  for (const ob of arena.obstacles) {
+    b.beginPath();
+    b.arc(...at(ob.x, ob.z), Math.max(2, ob.r * k), 0, Math.PI * 2);
+    b.fill();
+  }
+
+  const dot = (x, z, r, color, edge) => {
+    c.beginPath();
+    c.arc(...at(x, z), r, 0, 7);
+    c.fillStyle = color;
+    c.fill();
+    c.lineWidth = 1.8;
+    c.strokeStyle = edge;
+    c.stroke();
+  };
+  return {
+    draw(match, me, colors) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, canvas.width, canvas.height);
+      c.drawImage(base, 0, 0);
+      c.scale(ratio, ratio);
+      for (const rep of match.repairs ?? []) if (rep.wait <= 0) dot(rep.x, rep.z, 2.8, '#22c55e', '#fff');
+      for (const o of match.objects) if (o.kind !== 'mine') dot(o.x, o.z, 2.5, '#ff4a1f', '#fff');
+      for (const r of match.racers) if (r !== me && r.respawn <= 0) dot(r.kart.x, r.kart.z, 4.5, colors[r.id], '#16324a');
+      if (me.respawn <= 0) dot(me.kart.x, me.kart.z, 6.5, colors[me.id], '#fff');
     },
   };
 }

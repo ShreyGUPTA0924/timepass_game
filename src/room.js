@@ -1,10 +1,13 @@
-// One game room: the lobby, and the race while it runs.
+// One game room: supports both Race Mode and Battle Arena Mode.
 import { DurableObject } from 'cloudflare:workers';
 import { DEFAULT_CUSTOM, KARTS, sanitizeCustom } from '../public/js/shared/karts.js';
+import { ARENA_KARTS } from '../public/js/shared/arenaKarts.js';
+import { ARENAS } from '../public/js/shared/arenas.js';
 import { TRACKS } from '../public/js/shared/tracks.js';
 import { WEATHER_CHOICES } from '../public/js/shared/weather.js';
 import { BOT_CHOICES, MAX_PLAYERS, PROTOCOL, SEND_MS } from '../public/js/shared/wire.js';
 import { RaceSession } from './session.js';
+import { ArenaSession } from './arenaSession.js';
 
 const IDLE_MS = 6 * 60 * 60 * 1000;
 const NAME_MAX = 14;
@@ -30,7 +33,10 @@ export class RaceRoom extends DurableObject {
 
   async create(code) {
     if (this.room) return false;
-    this.room = { code, hostId: null, players: [], bots: 'smart', weather: 'auto', fuel: true, lastActivity: Date.now() };
+    this.room = {
+      code, hostId: null, players: [], mode: 'race',
+      bots: 'smart', weather: 'auto', fuel: true, lastActivity: Date.now(),
+    };
     await this.save();
     await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     return true;
@@ -76,6 +82,7 @@ export class RaceRoom extends DurableObject {
       case 'me': return this.onMe(playerId, msg);
       case 'ready': return this.onReady(playerId, msg);
       case 'emote': return this.onEmote(playerId, msg);
+      case 'mode': return this.onMode(playerId, msg);
       case 'bots': return this.onBots(playerId, msg);
       case 'weather': return this.onWeather(playerId, msg);
       case 'fuel': return this.onFuel(playerId, msg);
@@ -121,8 +128,10 @@ export class RaceRoom extends DurableObject {
         id: crypto.randomUUID().slice(0, 8),
         token: crypto.randomUUID(),
         kart: 'comet',
+        arenaKart: 'juggernaut',
         flag: 'fox',
         map: TRACKS[0].id,
+        arena: ARENAS[0].id,
         custom: { ...DEFAULT_CUSTOM },
         ready: false,
       };
@@ -170,6 +179,13 @@ export class RaceRoom extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.playerId) this.send(ws, payload);
   }
 
+  async onMode(playerId, msg) {
+    if (playerId !== this.room.hostId || this.session) return;
+    if (msg.mode !== 'race' && msg.mode !== 'arena') return;
+    this.room.mode = msg.mode;
+    await this.changed();
+  }
+
   async onBots(playerId, msg) {
     if (playerId !== this.room.hostId || !BOT_CHOICES.includes(msg.level)) return;
     this.room.bots = msg.level;
@@ -194,21 +210,32 @@ export class RaceRoom extends DurableObject {
     const now = Date.now();
     r.players = r.players.filter((p) => p.connected || now - (p.goneAt ?? 0) < HOLD_SEAT_MS);
     for (const p of r.players) p.ready = false;
-    // Unbiased Fisher-Yates shuffle for grid order.
     const grid = [...r.players];
     for (let i = grid.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [grid[i], grid[j]] = [grid[j], grid[i]];
     }
-    this.session = new RaceSession({
-      trackId: this.votedMap(),
-      players: grid,
-      bots: r.bots,
-      weather: r.weather ?? 'auto',
-      fuel: r.fuel ?? true,
-      seed: Math.floor(Math.random() * 2 ** 31),
-      now,
-    });
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    if (r.mode === 'arena') {
+      this.session = new ArenaSession({
+        arenaId: this.votedArena(),
+        players: grid,
+        bots: r.bots,
+        weather: r.weather ?? 'auto',
+        seed,
+        now,
+      });
+    } else {
+      this.session = new RaceSession({
+        trackId: this.votedMap(),
+        players: grid,
+        bots: r.bots,
+        weather: r.weather ?? 'auto',
+        fuel: r.fuel ?? true,
+        seed,
+        now,
+      });
+    }
     for (const p of r.players) if (!p.connected) this.session.leave(p.id);
     this.timer = setInterval(() => this.tick(), SEND_MS);
     await this.changed();
@@ -266,12 +293,14 @@ export class RaceRoom extends DurableObject {
     return this.room.players.find((p) => p.id === id);
   }
 
-  choose(player, { kart, flag, map, custom }) {
+  choose(player, { kart, arenaKart, flag, map, arena, custom }) {
     if (Object.hasOwn(KARTS, String(kart))) player.kart = kart;
+    if (Object.hasOwn(ARENA_KARTS, String(arenaKart))) player.arenaKart = arenaKart;
     if (typeof flag === 'string' && /^([a-z]{2,12}|custom:.{1,24})$/su.test(flag)) {
       player.flag = flag.startsWith('custom:') ? `custom:${flag.slice(7).replace(BLOCKED_WORDS, '***')}` : flag;
     }
     if (TRACKS.some((t) => t.id === map)) player.map = map;
+    if (ARENAS.some((a) => a.id === arena)) player.arena = arena;
     if (custom && typeof custom === 'object') player.custom = sanitizeCustom(custom);
   }
 
@@ -291,6 +320,15 @@ export class RaceRoom extends DurableObject {
     return tied.includes(host) ? host : tied[0];
   }
 
+  votedArena() {
+    const votes = {};
+    for (const p of this.room.players) if (p.connected) votes[p.arena] = (votes[p.arena] ?? 0) + 1;
+    const most = Math.max(...Object.values(votes));
+    const tied = Object.keys(votes).filter((m) => votes[m] === most);
+    const host = this.player(this.room.hostId)?.arena;
+    return tied.includes(host) ? host : tied[0];
+  }
+
   pickHost() {
     const r = this.room;
     if (this.player(r.hostId)?.connected) return;
@@ -303,11 +341,14 @@ export class RaceRoom extends DurableObject {
       t: 'lobby',
       code: this.room.code,
       host: this.room.hostId,
+      mode: this.room.mode ?? 'race',
       bots: this.room.bots,
       weather: this.room.weather ?? 'auto',
       fuel: this.room.fuel ?? true,
       racing: Boolean(this.session),
-      players: this.room.players.map(({ id, name, kart, flag, map, ready, connected }) => ({ id, name, kart, flag, map, ready: Boolean(ready), connected })),
+      players: this.room.players.map(({ id, name, kart, arenaKart, flag, map, arena, ready, connected }) => ({
+        id, name, kart, arenaKart: arenaKart ?? 'juggernaut', flag, map, arena: arena ?? ARENAS[0].id, ready: Boolean(ready), connected,
+      })),
     };
     for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.playerId) this.send(ws, message);
     await this.save();
