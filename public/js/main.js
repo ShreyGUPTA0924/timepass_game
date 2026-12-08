@@ -74,7 +74,10 @@ const CUP_POINTS = [15, 12, 10, 8, 6, 4];
 
 start().catch((err) => {
   console.error(err);
-  $('startText').textContent = 'The game could not start. It needs WebGL; try reloading or another browser.';
+  const webglErr = /webgl|context/i.test(String(err?.message ?? err));
+  $('startText').textContent = webglErr
+    ? 'The game could not start. It needs WebGL; try reloading or another browser.'
+    : `Startup error: ${err?.message ?? err}`;
 });
 
 async function start() {
@@ -82,7 +85,12 @@ async function start() {
   const tracks = Object.fromEntries(maps.map((def) => [def.id, buildTrack(def)]));
   const arenas = Object.fromEntries(ARENAS.map((def) => [def.id, def]));
 
-  const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
+  } catch (err) {
+    throw new Error(`WebGL failed: ${err?.message ?? err}`);
+  }
   let sharpness = Math.min(devicePixelRatio, isTouch ? 1.5 : 2);
   renderer.setPixelRatio(sharpness);
   renderer.shadowMap.enabled = true;
@@ -229,6 +237,7 @@ async function start() {
   let items;
   let colors = [];
   let gameMode = 'race'; // 'race' | 'arena'
+  let arenaId = ARENAS[0].id;
   let kartType = 'comet';
   let arenaKartType = 'juggernaut';
   let custom = { ...DEFAULT_CUSTOM };
