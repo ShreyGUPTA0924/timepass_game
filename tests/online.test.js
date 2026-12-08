@@ -64,12 +64,14 @@ function play(session, browsers, until, { online = () => true, onSnapshot = () =
 
 test('karts and objects survive the trip over the wire', () => {
   const k = createKart(start(1).track, 100, 2);
-  Object.assign(k, { vx: 12.345, vz: -3.2, vy: 1, steer: -0.4, air: true, boost: 1, skidding: true, yaw: k.yaw + 20 });
+  Object.assign(k, { vx: 12.345, vz: -3.2, vy: 1, steer: -0.4, air: true, boost: 1, skidding: true, fuel: 42, driftTier: 2, star: 2, yaw: k.yaw + 20 });
   const u = unpackKart(JSON.parse(JSON.stringify(packKart(k))));
   assert.ok(Math.abs(u.x - k.x) < 0.01 && Math.abs(u.vx - 12.345) < 0.01);
   assert.ok(Math.abs(Math.sin(u.yaw) - Math.sin(k.yaw)) < 0.01);
-  assert.deepEqual([u.on.air, u.on.boost, u.on.skidding, u.on.fall, u.on.burning], [true, true, true, false, false]);
-  for (const bad of [null, [], [1, 2], Array(9).fill('1'), Array(9).fill(NaN), [...Array(8).fill(1), 1e9], Array(9).fill(1e9), [...Array(8).fill(1), 1.5]]) {
+  assert.equal(u.fuel, 42);
+  assert.equal(u.driftTier, 2);
+  assert.deepEqual([u.on.air, u.on.boost, u.on.skidding, u.on.fall, u.on.burning, u.on.star], [true, true, true, false, false, true]);
+  for (const bad of [null, [], [1, 2], Array(11).fill('1'), Array(11).fill(NaN), [...Array(10).fill(1), 1e9], Array(11).fill(1e9), [...Array(10).fill(1), 1.5]]) {
     assert.equal(unpackKart(JSON.parse(JSON.stringify(bad))), null);
   }
   const o = { id: 3, kind: 'mine', owner: 1, target: null, x: 1, y: 2, z: 3, yaw: 0.5, slope: 0.1, bank: 0, distance: 9, lateral: 2, age: 1 };
@@ -77,7 +79,7 @@ test('karts and objects survive the trip over the wire', () => {
 });
 
 test('two players and bots finish a whole race on every map, with no false corrections', () => {
-  for (const trackId of ['meadow', 'frost', 'sky', 'canyon', 'neon']) {
+  for (const trackId of ['meadow', 'frost', 'sky', 'canyon', 'neon', 'jungle', 'magma', 'harbor']) {
     const session = start(2, 'smart', trackId);
     const browsers = people(2).map((p) => new Browser(session, p.id));
     let biggest = 0;

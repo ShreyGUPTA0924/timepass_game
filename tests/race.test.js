@@ -311,3 +311,63 @@ test('reversing over the line does not gain positions', () => {
   run(race, 0.05);
   assert.equal(race.racers[0].rank, 2);
 });
+
+
+test('new power-ups: star, freeze, disc, fake pod and magnet work cleanly', () => {
+  const race = parked(2);
+  place(race, 0, 200);
+  place(race, 1, 220);
+  give(race, 0, 'freeze');
+  use(race, 0);
+  const freezeEv = run(race, 0.8);
+  assert.ok(freezeEv.some((e) => e.type === 'freeze' && e.racer === 1));
+  assert.ok(race.racers[1].kart.frozen > 1);
+
+  give(race, 0, 'star');
+  use(race, 0);
+  assert.ok(race.racers[0].kart.star > 4);
+  place(race, 1, 201);
+  race.racers[1].kart.safe = 0;
+  const starEv = run(race, 0.1);
+  assert.ok(starEv.some((e) => e.type === 'hit' && e.racer === 1 && e.cause === 'star'));
+
+  place(race, 1, 260);
+  give(race, 0, 'disc');
+  use(race, 0);
+  assert.equal(race.racers[0].item, 'disc', 'disc has 2 charges');
+  assert.ok(race.objects.some((o) => o.kind === 'disc'));
+
+  place(race, 0, 100);
+  place(race, 1, 130);
+  race.racers[1].kart.vx = 20;
+  give(race, 0, 'magnet');
+  const magEv = use(race, 0);
+  assert.ok(magEv.some((e) => e.type === 'magnet' && e.racer === 1));
+  assert.ok(race.racers[0].kart.boost > 0.5);
+});
+
+test('slipstream drafting behind a rival grants a speed boost', () => {
+  const race = parked(2);
+  const p0 = poseAt(track, 0);
+  const p1 = poseAt(track, 12);
+  place(race, 0, 0);
+  place(race, 1, 12);
+  race.racers[0].kart.vx = p0.tx * 28;
+  race.racers[0].kart.vz = p0.tz * 28;
+  race.racers[1].kart.vx = p1.tx * 28;
+  race.racers[1].kart.vz = p1.tz * 28;
+  const events = run(race, 1.2, { 0: { ...idle, throttle: 1 }, 1: { ...idle, throttle: 1 } });
+  assert.ok(events.some((e) => e.type === 'draft' && e.racer === 0), 'draft boost earned');
+});
+
+test('fuel canisters refill fuel during a race', () => {
+  const race = createRace(track, { drivers: [{ name: 'P', human: true }], seed: 5 });
+  race.countdown = 0;
+  const can = race.fuelCans[0];
+  race.racers[0].kart.fuel = 25;
+  place(race, 0, can.distance, can.lateral);
+  const events = run(race, 0.1);
+  assert.ok(events.some((e) => e.type === 'fuel'));
+  assert.ok(race.racers[0].kart.fuel > 55);
+  assert.ok(can.wait > 6);
+});

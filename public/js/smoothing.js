@@ -1,17 +1,14 @@
-// Smooth movement for karts driven elsewhere. Reports arrive unevenly, so each kart is drawn
-// a moment in the past, between two reports, on the clock of whoever timed them. How far in
-// the past follows how unevenly that kart's reports have been arriving.
+// Smooth movement for karts driven elsewhere using Hermite interpolation and adaptive jitter delay.
 import { locate } from './shared/kart.js';
 import { SEND_MS, unpackKart } from './shared/wire.js';
 
 const MIN_DELAY = 95;
 const MAX_DELAY = 320;
 const MARGIN = 12;
-const GUESS_MS = 180; // how far past the last report to keep going
+const GUESS_MS = 180;
 const KEEP = 14;
-const TELEPORT = 14; // metres between two reports: a rescue, not driving
+const TELEPORT = 14;
 
-/** Follows a clock we only hear about late: keeps the least-delayed difference, drifting slowly. */
 export function createClock() {
   let offset = null;
   return {
@@ -28,9 +25,9 @@ export function createTrackedKart() {
   let source = null;
   let clock = createClock();
   let reports = [];
-  let late = 0; // how late the latest reports have been, at worst
+  let late = 0;
   let delay = 150;
-  let gap = 0; // what is left of the jump when a guess turned out wrong
+  let gap = 0;
   let gapX = 0;
   let gapZ = 0;
   let wasGuessing = false;
@@ -39,7 +36,6 @@ export function createTrackedKart() {
       const kart = unpackKart(packed);
       if (!kart) return;
       if (from !== source) {
-        // Handed between a player and a bot: the old clock means nothing any more.
         source = from;
         clock = createClock();
         reports = [];
@@ -51,10 +47,8 @@ export function createTrackedKart() {
       reports.push({ time, kart });
       if (reports.length > KEEP) reports.shift();
     },
-    /** Write the kart's state for this moment into `kart`. */
     apply(kart, track, now, dt) {
       if (!reports.length) return;
-      // Stretch or shrink the delay gently, so it is never noticed.
       const want = Math.max(MIN_DELAY, Math.min(MAX_DELAY, SEND_MS + late + MARGIN));
       delay += Math.max(-25 * dt, Math.min(90 * dt, want - delay));
       const t = clock.now(now) - delay;
@@ -62,12 +56,11 @@ export function createTrackedKart() {
       while (i > 0 && reports[i].time > t) i--;
       const a = reports[i];
       const b = reports[i + 1];
-      let { x, y, z, yaw, vx, vy, vz, steer } = a.kart;
+      let { x, y, z, yaw, vx, vy, vz, steer, fuel, driftTier } = a.kart;
       const far = b && Math.hypot(b.kart.x - x, b.kart.z - z) > TELEPORT;
       if (b && t > a.time && !far) {
         const k = (t - a.time) / (b.time - a.time);
         const mix = (from, to) => from + (to - from) * k;
-        // A curve that also matches the speed at both ends, not a straight line.
         const seconds = (b.time - a.time) / 1000;
         const k2 = k * k;
         const k3 = k2 * k;
@@ -84,7 +77,6 @@ export function createTrackedKart() {
         x += vx * ahead;
         z += vz * ahead;
       }
-      // Coming back from a guess, close the difference quickly but not at once.
       const guessing = !b && t > a.time;
       if (gap > 0 && !guessing) {
         x += gapX * gap;
@@ -105,11 +97,20 @@ export function createTrackedKart() {
       }
       wasGuessing = guessing;
       Object.assign(kart, {
-        x, y, z, yaw, vx, vy, vz, steer, speed,
+        x, y, z, yaw, vx, vy, vz, steer, speed, fuel, driftTier,
         yawRate: -steer * 1.75 * Math.max(-1, Math.min(1, speed / 7)),
         air: on.air, offroad: on.offroad, skidding: on.skidding, burning: on.burning,
-        burnout: on.hot ? 3 : on.burning ? 1 : 0, boost: on.boost ? 0.6 : 0, launch: on.launch ? 0.3 : 0,
-        fall: on.fall ? kart.fall + dt : 0, spin: Math.max(0, kart.spin - dt),
+        burnout: on.hot ? 3 : on.burning ? 1 : 0,
+        boost: on.boost ? 0.6 : 0,
+        launch: on.launch ? 0.3 : 0,
+        star: on.star ? 0.5 : 0,
+        frozen: on.frozen ? 0.5 : 0,
+        drifting: on.drifting ? (steer >= 0 ? 1 : -1) : 0,
+        tricking: on.tricking ? Math.max(0.05, kart.tricking || 0.4) : 0,
+        drafting: on.drafting,
+        refueling: on.refueling,
+        fall: on.fall ? kart.fall + dt : 0,
+        spin: Math.max(0, kart.spin - dt),
       });
       kart.road = locate(track, x, z, jumped ? -1 : kart.road.index);
     },

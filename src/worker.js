@@ -2,15 +2,30 @@
 // This handles: POST /api/rooms (create a room) and GET /ws/:code (join a room).
 export { RaceRoom } from './room.js';
 
-// No 0/O or 1/I so codes are easy to read aloud.
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_PATTERN = /^\/ws\/([A-Z0-9]{4})$/i;
+const roomLimiter = new Map();
+
+function allowCreate(ip) {
+  const now = Date.now();
+  const entry = roomLimiter.get(ip);
+  if (!entry || now - entry.at > 60_000) {
+    if (roomLimiter.size > 500) roomLimiter.clear();
+    roomLimiter.set(ip, { at: now, count: 1 });
+    return true;
+  }
+  return ++entry.count <= 20;
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
+      const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+      if (!allowCreate(ip)) {
+        return Response.json({ error: 'Too many rooms created. Wait a moment.' }, { status: 429 });
+      }
       for (let attempt = 0; attempt < 8; attempt++) {
         const code = randomCode();
         if (await roomStub(env, code).create(code)) return Response.json({ code });

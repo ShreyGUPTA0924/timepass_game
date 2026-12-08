@@ -1,17 +1,15 @@
-// A whole race with no rendering: countdown, karts, bumps, items, positions and finishing.
-// The browser runs it for single player; online, the server runs it (src/session.js) and
-// each browser runs it with authority: false, simulating only its own kart.
+// A whole race with no rendering: countdown, karts, bumps, drafting, items, fuel, weather, laps and finishing.
 import { STEP, TUNING, createKart, stepBurnout, stepKart } from './kart.js';
 import { createLaps, stepLaps } from './laps.js';
 import { createBot, botInput } from './bots.js';
 import { KARTS, applyKart } from './karts.js';
-import { createBoxes, stepItems, swapItems, useItem } from './items.js';
+import { createBoxes, createFuelCans, hitRacer, stepItems, swapItems, useItem } from './items.js';
+import { resolveWeather, weatherWind } from './weather.js';
 
 export const COUNTDOWN = 3;
-const KART_SIZE = 2.1; // distance at which two karts touch
-const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false, use: false };
+const KART_SIZE = 2.1;
+const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false, trick: false, use: false };
 
-/** Seeded random numbers, so a race can be replayed exactly in tests. */
 function randomFrom(seed) {
   let a = seed >>> 0;
   return () => {
@@ -24,20 +22,20 @@ function randomFrom(seed) {
 
 /**
  * drivers: [{ name, kart, human }] or [{ name, kart, level: 'easy' | 'smart' }], in grid order.
- * laps: how many to race, or Infinity for free driving.
- * authority: decides items, laps and positions. Without it only local karts are simulated.
  */
-export function createRace(track, { drivers, laps = 3, seed = Date.now(), items = true, authority = true }) {
+export function createRace(track, { drivers, laps = 3, seed = Date.now(), items = true, fuel = true, weather = 'auto', authority = true }) {
   const random = randomFrom(seed);
+  const resolvedWeather = resolveWeather(weather, track.id);
   const racers = drivers.map((d, i) => ({
     id: i,
     name: d.name,
     human: Boolean(d.human),
-    remote: false, // driven by another computer; its kart is only reported to us
-    away: false, // a player who dropped out: a bot drives
+    remote: false,
+    away: false,
     type: d.kart ?? 'comet',
+    custom: d.custom ?? null,
     kart: createKart(track, -7 - i * 4.5, drivers.length > 1 ? (i % 2 ? 2.8 : -2.8) : 0),
-    tuning: Object.create(TUNING), // own copy for bots' pace; the rest follows TUNING live
+    tuning: Object.create(TUNING),
     laps: createLaps(),
     bot: createBot(d.level ?? 'smart', i, random),
     rank: i + 1,
@@ -48,13 +46,17 @@ export function createRace(track, { drivers, laps = 3, seed = Date.now(), items 
   }));
   return {
     track, random, racers, authority,
+    weather: resolvedWeather,
+    weatherChoice: weather,
+    fuelEnabled: Boolean(fuel),
     totalLaps: laps,
     countdown: COUNTDOWN,
     time: 0,
     boxes: items ? createBoxes(track) : [],
+    fuelCans: fuel && items ? createFuelCans(track) : [],
     objects: [],
     nextId: 1,
-    events: [], // what happened since the view last emptied this list
+    events: [],
     over: false,
   };
 }
@@ -64,7 +66,6 @@ export function stepRace(race, inputs, dt = STEP) {
   if (race.countdown > 0) {
     const before = Math.ceil(race.countdown);
     race.countdown = Math.max(0, race.countdown - dt);
-    // Burnouts on the grid: wheels spin, nobody moves.
     for (const racer of race.racers) {
       if (racer.remote) continue;
       const input = racer.human ? (inputs[racer.id] ?? IDLE) : { throttle: 1, handbrake: race.countdown < racer.bot.burnoutAt };
@@ -80,23 +81,39 @@ export function stepRace(race, inputs, dt = STEP) {
   }
   race.time += dt;
 
+  stepDrafting(race, dt);
+
   for (const racer of race.racers) {
     if (racer.remote) {
       if (race.authority) {
         racer.kart.spin = Math.max(0, racer.kart.spin - dt);
         racer.kart.safe = Math.max(0, racer.kart.safe - dt);
+        racer.kart.frozen = Math.max(0, racer.kart.frozen - dt);
+        racer.kart.star = Math.max(0, racer.kart.star - dt);
       }
       continue;
     }
     const driven = racer.human && !racer.finished && !racer.away;
     const input = driven ? (inputs[racer.id] ?? IDLE) : botInput(race, racer, dt);
-    if (driven) applyKart(racer.tuning, racer.type);
+    if (driven) {
+      applyKart(racer.tuning, racer.type, 1, race.weather);
+    }
+    racer.tuning.fuelEnabled = race.fuelEnabled ? 1 : 0;
+    const wind = weatherWind(race.weather, race.time, racer.kart.road, KARTS[racer.type].weight);
+    racer.tuning.crosswind = wind.crosswind;
+    racer.tuning.headwind = wind.headwind;
+
+    const prevFuel = racer.kart.fuel;
     stepKart(racer.kart, input, race.track, racer.tuning, dt);
+
     if (racer.kart.padHit) race.events.push({ type: 'pad', racer: racer.id });
+    if (racer.kart.driftBoost) race.events.push({ type: 'driftBoost', racer: racer.id, tier: racer.kart.driftBoost, x: racer.kart.x, y: racer.kart.y, z: racer.kart.z });
+    if (racer.kart.trickBoost) race.events.push({ type: 'trick', racer: racer.id, x: racer.kart.x, y: racer.kart.y, z: racer.kart.z });
     if (racer.kart.launched) race.events.push({ type: 'launch', racer: racer.id, strength: racer.kart.launched, x: racer.kart.x, y: racer.kart.y, z: racer.kart.z });
     if (racer.kart.rescued) race.events.push({ type: 'rescue', racer: racer.id });
     if (racer.kart.landed > 5) race.events.push({ type: 'land', racer: racer.id, strength: racer.kart.landed, x: racer.kart.x, y: racer.kart.y, z: racer.kart.z });
     if (racer.kart.fall > 0 && racer.kart.fall <= dt) race.events.push({ type: 'fall', racer: racer.id });
+    if (prevFuel > 15 && racer.kart.fuel <= 15) race.events.push({ type: 'lowFuel', racer: racer.id });
     if (race.authority && input.swap && !racer.finished) swapItems(race, racer);
     if (race.authority && input.use && !racer.finished) useItem(race, racer);
   }
@@ -123,6 +140,35 @@ export function stepRace(race, inputs, dt = STEP) {
   race.over = race.racers.every((r) => r.finished);
 }
 
+/** Slipstreaming: trailing closely behind a faster/equal kart builds draft & pays a boost. */
+function stepDrafting(race, dt) {
+  const L = race.track.length;
+  for (const racer of race.racers) {
+    const k = racer.kart;
+    if (racer.remote || k.air || k.speed < 20 || k.fall > 0 || k.spin > 0) {
+      k.drafting = false;
+      k.draft = Math.max(0, k.draft - dt * 2);
+      continue;
+    }
+    const inSlip = race.racers.some((other) => {
+      if (other === racer || other.kart.fall > 0) return false;
+      const gap = (other.kart.road.distance - k.road.distance + L) % L;
+      return gap > 3.5 && gap < 22 && Math.abs(other.kart.road.lateral - k.road.lateral) < 2.2 && Math.abs(other.kart.y - k.y) < 2.5;
+    });
+    k.drafting = inSlip;
+    if (inSlip) {
+      k.draft += dt * 1.15;
+      if (k.draft >= 1) {
+        k.draft = 0;
+        k.boost = Math.max(k.boost, 0.7);
+        race.events.push({ type: 'draft', racer: racer.id, x: k.x, y: k.y, z: k.z });
+      }
+    } else {
+      k.draft = Math.max(0, k.draft - dt * 1.4);
+    }
+  }
+}
+
 /** Total metres raced. Going backwards over the line counts as going back. */
 function progressOf({ laps, kart }, length) {
   const sector = Math.floor((kart.road.distance / length) * 12);
@@ -145,22 +191,36 @@ function bumpKarts(race) {
   const { racers } = race;
   for (let i = 0; i < racers.length; i++) {
     for (let j = i + 1; j < racers.length; j++) {
-      // A remote kart is pushed by its own computer, not here.
-      const fixedA = racers[i].remote;
-      const fixedB = racers[j].remote;
-      if (fixedA && fixedB) continue;
       const a = racers[i].kart;
       const b = racers[j].kart;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
       if (d >= KART_SIZE || d < 1e-6 || Math.abs(a.y - b.y) > 2 || a.fall > 0 || b.fall > 0) continue;
+
+      // Overdrive Star rams rivals on contact (on authoritative host/server).
+      if (race.authority) {
+        if (a.star > 0 && b.star <= 0) hitRacer(race, racers[j], 1.1, 'star', racers[i].id);
+        if (b.star > 0 && a.star <= 0) hitRacer(race, racers[i], 1.1, 'star', racers[j].id);
+      }
+
+      const fixedA = racers[i].remote;
+      const fixedB = racers[j].remote;
       const nx = dx / d;
       const nz = dz / d;
-      // The heavier kart gives way less.
       const wa = KARTS[racers[i].type].weight;
       const wb = KARTS[racers[j].type].weight;
       const shareA = (2 * wb) / (wa + wb);
+      const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+
+      // When both are remote (on the server), emit bump telemetry & impulses without overriding remote positions.
+      if (fixedA && fixedB) {
+        if (closing > 3 && race.authority) {
+          race.events.push({ type: 'bump', a: racers[i].id, b: racers[j].id, strength: closing, nx, nz, x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2 });
+        }
+        continue;
+      }
+
       const moveA = fixedA ? 0 : shareA;
       const moveB = fixedB ? 0 : 2 - shareA;
       const overlap = (KART_SIZE - d) / 2;
@@ -168,14 +228,13 @@ function bumpKarts(race) {
       a.z -= nz * overlap * moveA;
       b.x += nx * overlap * moveB;
       b.z += nz * overlap * moveB;
-      const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
       if (closing <= 0) continue;
       const push = closing * 0.7;
       a.vx -= nx * push * moveA;
       a.vz -= nz * push * moveA;
       b.vx += nx * push * moveB;
       b.vz += nz * push * moveB;
-      if (closing > 3) race.events.push({ type: 'bump', a: racers[i].id, b: racers[j].id, strength: closing, x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2 });
+      if (closing > 3) race.events.push({ type: 'bump', a: racers[i].id, b: racers[j].id, strength: closing, nx, nz, x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2 });
     }
   }
 }

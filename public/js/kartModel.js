@@ -1,15 +1,16 @@
-// Four original karts with a driver, built from rounded parts. They face +z; left is +x.
-// Wheels are named wheel-back-left, wheel-front-right and so on.
+// Seven procedural karts with a driver and full customization: paint, trim, helmet, wheels, number & flame.
 import * as THREE from 'three';
+import { WHEEL_STYLES } from './shared/karts.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /** type: a key of KARTS in shared/karts.js. */
-export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc83d', suit = '#2456c9', number = '7' } = {}) {
+export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc83d', suit = '#2456c9', helmet = '', number = '7', wheels = 'classic', flame = 'fire' } = {}) {
   const std = (color, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const mat = {
     paint: std(paint, 0.25, 0.15),
     trim: std(trim, 0.3, 0.1),
+    helmet: std(helmet || paint, 0.22, 0.2),
     white: std('#f7f5ee', 0.35),
     black: std('#1d2026', 0.6),
     rubber: std('#22242a', 0.9),
@@ -18,6 +19,7 @@ export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc
     suit: std(suit, 0.8),
     visor: std('#101a2c', 0.06, 0.6),
     lamp: std('#fff6cf', 0.2),
+    glow: new THREE.MeshStandardMaterial({ color: trim, emissive: trim, emissiveIntensity: 0.9, roughness: 0.3 }),
   };
   const plate = new THREE.MeshStandardMaterial({ map: numberTexture(number, paint), roughness: 0.4 });
   const kart = new THREE.Group();
@@ -32,7 +34,6 @@ export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc
   const tube = (points, radius, closed = false) =>
     new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed), Math.max(8, points.length * 3), radius, 7, closed);
   const cyl = (r, h, n = 16) => new THREE.CylinderGeometry(r, r, h, n);
-  /** A flat outline (points as [x, z]) with rounded edges, lying level at height y. */
   const slab = (outline, depth, material, y, bevel = 0.06, tilt = 0) => {
     const shape = new THREE.Shape();
     outline.forEach(([x, z], i) => shape[i ? 'lineTo' : 'moveTo'](x, z));
@@ -57,11 +58,12 @@ export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc
   driver.position.set(...spec.driver);
   kart.add(driver);
 
+  const wStyle = WHEEL_STYLES[wheels] ?? WHEEL_STYLES.classic;
   for (const [name, x, z, r, w] of [['back-left', 1, 0, 2], ['back-right', -1, 0, 2], ['front-left', 1, 1, 0], ['front-right', -1, 1, 0]].map(([n, side, front]) => {
     const [px, pz, pr, pw] = front ? spec.front : spec.back;
     return [n, side * px, pz, pr, pw];
   })) {
-    const wheel = buildWheel(r, w, Math.sign(x), add, mat, spec.knobbly);
+    const wheel = buildWheel(r, w, Math.sign(x), add, mat, spec.knobbly || wStyle.knobbly, wStyle.rim, wheels === 'sport');
     wheel.name = `wheel-${name}`;
     wheel.position.set(x, r, z);
     kart.add(wheel);
@@ -74,20 +76,20 @@ export function buildKartModel({ type = 'comet', paint = '#e8352e', trim = '#ffc
   model.traverse((o) => {
     if (!o.isMesh) return;
     o.receiveShadow = true;
-    o.castShadow = o.material !== FINISHES.metal && !o.material.map; // small shiny parts don't matter
+    o.castShadow = o.material !== FINISHES.metal && !o.material.map;
   });
   model.userData = {
     exhausts: spec.exhausts.map((p) => p.map((v) => v * spec.scale)),
     wheelRadius: spec.back[2] * spec.scale,
     flagAt: spec.flag.map((v) => v * spec.scale),
+    flame,
   };
   return model;
 }
 
 const DESIGNS = {
-  /** The all-rounder: a classic racing kart. */
   comet(k) {
-    const { kart, add, box, tube, cyl, slab, roundel, mat } = k;
+    const { kart, add, box, tube, slab, roundel, mat } = k;
     add(kart, box(0.92, 0.09, 1.95, 0.04), mat.black, 0, 0.2, 0.02);
     slab([[-0.44, 0.45], [-0.38, 0.95], [-0.22, 1.3], [0, 1.36], [0.22, 1.3], [0.38, 0.95], [0.44, 0.45]], 0.1, mat.paint, 0.43, 0.08, 0.02);
     add(kart, box(0.2, 0.04, 0.82, 0.02), mat.white, 0, 0.515, 0.86, 0.02);
@@ -110,14 +112,12 @@ const DESIGNS = {
     };
   },
 
-  /** Light and lively: a bare tube frame, skinny wheels, fenders and tall pipes. */
   zipper(k) {
-    const { kart, add, box, tube, cyl, slab, roundel, mat } = k;
+    const { kart, add, box, tube, slab, roundel, mat } = k;
     add(kart, box(0.6, 0.07, 1.6, 0.03), mat.black, 0, 0.2, 0.02);
     for (const s of [-1, 1]) {
       add(kart, tube([V(s * 0.2, 0.28, 1.15), V(s * 0.42, 0.24, 0.6), V(s * 0.44, 0.24, -0.3), V(s * 0.34, 0.5, -0.75), V(s * 0.2, 0.62, -0.9)], 0.045), mat.trim);
       add(kart, tube([V(s * 0.42, 0.24, 0.5), V(s * 0.5, 0.45, 0.1), V(s * 0.44, 0.4, -0.4)], 0.035), mat.trim);
-      // Fenders over the wheels.
       for (const [z, r] of [[0.72, 0.34], [-0.66, 0.4]]) {
         const arc = [];
         for (let i = 0; i <= 8; i++) arc.push([Math.cos(0.35 + (i / 8) * 2.4) * r, Math.sin(0.35 + (i / 8) * 2.4) * r]);
@@ -126,7 +126,6 @@ const DESIGNS = {
         [...arc].reverse().forEach(([x, y]) => shape.lineTo(x * 1.13, y * 1.13));
         add(kart, new THREE.ExtrudeGeometry(shape, { depth: 0.24, bevelEnabled: false }).translate(0, 0, -0.12), mat.paint, s * 0.6, z > 0 ? 0.26 : 0.3, z, 0, Math.PI / 2);
       }
-      // Tall chromed pipes.
       add(kart, tube([V(s * 0.16, 0.5, -0.7), V(s * 0.34, 0.6, -0.95), V(s * 0.36, 0.9, -1.12), V(s * 0.38, 1.25, -1.28)], 0.06), mat.metal);
       add(kart, new THREE.ConeGeometry(0.11, 0.2, 12, 1, true).rotateX(Math.PI), mat.metal, s * 0.385, 1.32, -1.31, 0.4);
     }
@@ -147,25 +146,21 @@ const DESIGNS = {
     };
   },
 
-  /** Built for top speed: long, low, winged, with a fin. */
   javelin(k) {
-    const { kart, add, box, tube, cyl, slab, roundel, mat } = k;
+    const { kart, add, box, tube, slab, roundel, mat } = k;
     add(kart, box(0.8, 0.07, 2.3, 0.03), mat.black, 0, 0.16, 0);
     slab([[-0.42, -0.9], [-0.46, 0.1], [-0.3, 0.6], [-0.13, 1.55], [0, 1.7], [0.13, 1.55], [0.3, 0.6], [0.46, 0.1], [0.42, -0.9]], 0.16, mat.paint, 0.42, 0.09);
     add(kart, box(0.12, 0.03, 1.5, 0.012), mat.trim, 0, 0.515, 0.8);
-    // Front wing.
     add(kart, box(1.5, 0.04, 0.34, 0.018), mat.paint, 0, 0.18, 1.62, 0.1);
     add(kart, box(1.5, 0.035, 0.12, 0.015), mat.trim, 0, 0.24, 1.46, 0.3);
     for (const s of [-1, 1]) {
       add(kart, box(0.04, 0.2, 0.42, 0.018), mat.trim, s * 0.75, 0.25, 1.6);
-      // Side intakes.
       add(kart, box(0.34, 0.36, 1.2, 0.12), mat.paint, s * 0.52, 0.4, -0.35, 0, s * 0.07, 0);
       add(kart, box(0.24, 0.24, 0.06, 0.02), mat.black, s * 0.54, 0.41, 0.25);
       add(kart, box(0.04, 0.06, 1, 0.015), mat.trim, s * 0.7, 0.5, -0.36, 0, s * 0.07, 0);
       add(kart, tube([V(s * 0.24, 0.45, -0.9), V(s * 0.26, 0.42, -1.2), V(s * 0.26, 0.42, -1.5)], 0.08), mat.metal);
     }
     axles(k, 0.95, -0.92);
-    // Engine cover rising to a fin.
     add(kart, box(0.56, 0.4, 0.9, 0.16), mat.paint, 0, 0.6, -0.85);
     add(kart, box(0.36, 0.3, 0.42, 0.12), mat.paint, 0, 0.86, -0.62);
     add(kart, box(0.22, 0.16, 0.05, 0.02), mat.black, 0, 0.93, -0.41);
@@ -184,7 +179,6 @@ const DESIGNS = {
     };
   },
 
-  /** The heavyweight: big wheels, roll cage, bull bar and roof lights. */
   rhino(k) {
     const { kart, add, box, tube, cyl, roundel, mat } = k;
     add(kart, box(0.98, 0.16, 2.1, 0.06), mat.black, 0, 0.42, 0);
@@ -197,10 +191,8 @@ const DESIGNS = {
       add(kart, new THREE.SphereGeometry(0.1, 14, 10), mat.lamp, s * 0.37, 0.7, 1.22);
       add(kart, box(0.3, 0.08, 0.7, 0.03), mat.black, s * 0.66, 0.86, 0.82);
       add(kart, box(0.34, 0.08, 0.8, 0.03), mat.black, s * 0.66, 0.96, -0.72);
-      // Roll cage.
       add(kart, tube([V(s * 0.46, 0.62, 0.42), V(s * 0.44, 1.2, 0.2), V(s * 0.42, 1.72, -0.12), V(s * 0.42, 1.74, -0.55), V(s * 0.46, 1.2, -0.82), V(s * 0.46, 0.6, -0.98)], 0.05), mat.metal);
       add(kart, tube([V(s * 0.42, 1.74, -0.5), V(s * 0.46, 1.15, -0.3), V(s * 0.48, 0.66, -0.1)], 0.035), mat.metal);
-      // Side-exit exhaust stacks.
       add(kart, cyl(0.08, 0.9, 12), mat.metal, s * 0.4, 1.05, -1.02);
     }
     for (const [y, z] of [[1.72, -0.12], [1.74, -0.55]]) add(kart, cyl(0.05, 0.86, 8), mat.metal, 0, y, z, 0, 0, Math.PI / 2);
@@ -208,14 +200,12 @@ const DESIGNS = {
       add(kart, cyl(0.11, 0.1, 14), mat.black, -0.33 + i * 0.22, 1.86, -0.1, Math.PI / 2);
       add(kart, cyl(0.09, 0.02, 14), mat.lamp, -0.33 + i * 0.22, 1.86, -0.04, Math.PI / 2);
     }
-    // Bull bar.
     add(kart, tube([V(-0.42, 0.4, 1.28), V(-0.42, 0.85, 1.38), V(0.42, 0.85, 1.38), V(0.42, 0.4, 1.28)], 0.055), mat.metal);
     add(kart, cyl(0.05, 0.95, 10), mat.metal, 0, 0.55, 1.36, 0, 0, Math.PI / 2);
     add(kart, box(1.05, 0.16, 0.14, 0.05), mat.black, 0, 0.4, 1.28);
     axles(k, 0.82, -0.74, 0.44);
     seat(k, -0.18, 1, 0.22);
     engine(k, -0.86, 4, 0.5, 0.2);
-    // Spare wheel.
     add(kart, new THREE.TorusGeometry(0.28, 0.13, 10, 20), mat.rubber, 0, 0.78, -1.26);
     add(kart, cyl(0.2, 0.12, 16), mat.trim, 0, 0.78, -1.28, Math.PI / 2);
     roundel(0.16, 0, 0.92, 0.82, -Math.PI / 2 + 0.06);
@@ -224,6 +214,93 @@ const DESIGNS = {
       scale: 1.08, flag: [0.52, 0.5, -1.02], steering: [0, 0.95, 0.28], driver: [0, 0.62, -0.2],
       back: [0.74, -0.74, 0.46, 0.44], front: [0.74, 0.82, 0.42, 0.38], knobbly: true,
       exhausts: [[0.4, 1.5, -1.06], [-0.4, 1.5, -1.06]],
+    };
+  },
+
+  /** Drift coupe: wide fenders, front splitter, quad tailpipes, ducktail spoiler. */
+  viper(k) {
+    const { kart, add, box, tube, slab, roundel, mat } = k;
+    add(kart, box(1.02, 0.08, 2.05, 0.04), mat.black, 0, 0.19, 0.02);
+    slab([[-0.5, -0.45], [-0.52, 0.7], [-0.36, 1.26], [0, 1.38], [0.36, 1.26], [0.52, 0.7], [0.5, -0.45]], 0.14, mat.paint, 0.42, 0.08, 0.02);
+    add(kart, box(1.36, 0.04, 0.26, 0.015), mat.black, 0, 0.16, 1.44);
+    add(kart, box(0.26, 0.04, 0.95, 0.015), mat.trim, 0, 0.51, 0.85);
+    add(kart, box(0.76, 0.26, 0.08, 0.04), mat.visor, 0, 0.64, 0.52, -0.55);
+    for (const s of [-1, 1]) {
+      add(kart, box(0.24, 0.26, 1.15, 0.09), mat.paint, s * 0.58, 0.34, 0.0);
+      add(kart, box(0.06, 0.12, 0.86, 0.02), mat.trim, s * 0.71, 0.32, 0.0);
+      add(kart, new THREE.SphereGeometry(0.09, 12, 8), mat.lamp, s * 0.34, 0.44, 1.34);
+      add(kart, tube([V(s * 0.22, 0.36, -0.9), V(s * 0.38, 0.34, -1.18), V(s * 0.38, 0.36, -1.42)], 0.055), mat.metal);
+      add(kart, tube([V(s * 0.14, 0.36, -0.9), V(s * 0.24, 0.34, -1.18), V(s * 0.24, 0.36, -1.42)], 0.05), mat.metal);
+    }
+    axles(k, 0.84, -0.82);
+    seat(k, -0.15, 0.95);
+    engine(k, -0.82, 4, 0.52);
+    wing(k, 1.38, 0.92, -1.18, 0.36);
+    roundel(0.16, 0, 0.53, 0.98, -Math.PI / 2);
+    roundel(0.14, 0, 0.35, -1.24, 0, Math.PI);
+    return {
+      scale: 1.15, flag: [0.54, 0.42, -1.15], steering: [0, 0.7, 0.32], driver: [0, 0.36, -0.16],
+      back: [0.7, -0.82, 0.34, 0.38], front: [0.68, 0.84, 0.29, 0.3],
+      exhausts: [[0.38, 0.36, -1.45], [-0.38, 0.36, -1.45]],
+    };
+  },
+
+  /** Desert off-road buggy: exposed tubular frame, high suspension arms, roof lights. */
+  baja(k) {
+    const { kart, add, box, tube, cyl, roundel, mat } = k;
+    add(kart, box(0.84, 0.12, 1.9, 0.05), mat.black, 0, 0.38, 0);
+    add(kart, box(0.76, 0.26, 0.76, 0.08), mat.paint, 0, 0.56, 0.76, 0.12);
+    for (const s of [-1, 1]) {
+      // Exposed A-arm suspension & roll cage bars.
+      add(kart, tube([V(s * 0.28, 0.4, 0.75), V(s * 0.72, 0.38, 0.8)], 0.045), mat.trim);
+      add(kart, tube([V(s * 0.28, 0.4, -0.7), V(s * 0.72, 0.38, -0.75)], 0.045), mat.trim);
+      add(kart, tube([V(s * 0.32, 0.52, 0.9), V(s * 0.42, 1.38, 0.28), V(s * 0.4, 1.54, -0.35), V(s * 0.42, 0.72, -1.0)], 0.048), mat.paint);
+      add(kart, tube([V(s * 0.44, 0.48, 0.3), V(s * 0.44, 0.95, -0.1), V(s * 0.42, 0.72, -0.85)], 0.036), mat.trim);
+      add(kart, cyl(0.065, 0.75, 10), mat.metal, s * 0.28, 0.86, -1.04, -0.35);
+    }
+    add(kart, box(0.86, 0.08, 0.48, 0.03), mat.paint, 0, 1.54, -0.15);
+    for (let i = -1; i <= 1; i++) add(kart, cyl(0.11, 0.08, 12), mat.lamp, i * 0.24, 1.62, 0.04, Math.PI / 2);
+    add(kart, tube([V(-0.34, 0.36, 1.15), V(0, 0.46, 1.32), V(0.34, 0.36, 1.15)], 0.05), mat.metal);
+    axles(k, 0.8, -0.75, 0.4);
+    seat(k, -0.18, 0.95, 0.16);
+    engine(k, -0.82, 4, 0.48, 0.14);
+    roundel(0.15, 0, 0.72, 0.82, -Math.PI / 2 + 0.12);
+    roundel(0.14, 0, 0.64, -1.08, 0, Math.PI);
+    return {
+      scale: 1.12, flag: [0.46, 0.66, -0.96], steering: [0, 0.84, 0.3], driver: [0, 0.52, -0.2],
+      back: [0.74, -0.75, 0.42, 0.38], front: [0.74, 0.8, 0.37, 0.32], knobbly: true,
+      exhausts: [[0.28, 1.16, -1.2], [-0.28, 1.16, -1.2]],
+    };
+  },
+
+  /** Formula GP open-wheeler with halo, sculpted nose, multi-wing & wide slicks. */
+  apex(k) {
+    const { kart, add, box, tube, slab, roundel, mat } = k;
+    add(kart, box(0.68, 0.07, 2.45, 0.03), mat.black, 0, 0.15, 0.05);
+    slab([[-0.34, -0.9], [-0.36, 0.2], [-0.2, 0.95], [-0.09, 1.72], [0.09, 1.72], [0.2, 0.95], [0.36, 0.2], [0.34, -0.9]], 0.14, mat.paint, 0.4, 0.06);
+    // Wide multi-tier front wing.
+    add(kart, box(1.66, 0.04, 0.36, 0.015), mat.paint, 0, 0.18, 1.72, 0.08);
+    add(kart, box(1.62, 0.035, 0.14, 0.015), mat.trim, 0, 0.24, 1.54, 0.28);
+    for (const s of [-1, 1]) {
+      add(kart, box(0.05, 0.22, 0.46, 0.015), mat.trim, s * 0.83, 0.25, 1.7);
+      add(kart, box(0.32, 0.3, 1.05, 0.1), mat.paint, s * 0.44, 0.34, -0.25, 0, s * 0.08, 0);
+      add(kart, box(0.22, 0.22, 0.05, 0.02), mat.black, s * 0.47, 0.34, 0.28);
+      add(kart, tube([V(s * 0.22, 0.36, -0.92), V(s * 0.22, 0.38, -1.48)], 0.06), mat.metal);
+    }
+    // Cockpit Halo.
+    add(kart, tube([V(-0.28, 0.62, -0.1), V(-0.26, 0.9, 0.15), V(0, 0.94, 0.46), V(0.26, 0.9, 0.15), V(0.28, 0.62, -0.1)], 0.038), mat.dark);
+    add(kart, tube([V(0, 0.56, 0.62), V(0, 0.94, 0.46)], 0.035), mat.dark);
+    // Airbox & high rear wing.
+    add(kart, box(0.4, 0.45, 0.72, 0.12), mat.paint, 0, 0.68, -0.68);
+    wing(k, 1.48, 1.06, -1.36, 0.4);
+    axles(k, 1.04, -0.96, 0.28);
+    seat(k, -0.04, 0.88);
+    roundel(0.14, 0, 0.51, 1.05, -Math.PI / 2);
+    roundel(0.13, 0, 0.38, -1.32, 0, Math.PI);
+    return {
+      scale: 1.12, flag: [0.34, 0.46, -1.28], steering: [0, 0.64, 0.44], driver: [0, 0.3, -0.04],
+      back: [0.76, -0.96, 0.35, 0.44], front: [0.74, 1.04, 0.3, 0.32],
+      exhausts: [[0.22, 0.38, -1.5], [-0.22, 0.38, -1.5]],
     };
   },
 };
@@ -269,10 +346,6 @@ function wing({ kart, add, box, mat }, span, y, z, depth) {
   add(kart, box(span, 0.035, 0.06, 0.015), mat.white, 0, y + 0.06, z - depth / 2 + 0.01, 0.22);
 }
 
-/**
- * Merges the meshes directly inside a group (and each sub-group) into one per finish,
- * keeping their colours per vertex, so six karts stay cheap to draw.
- */
 function bake(group) {
   const finishes = new Map();
   for (const child of [...group.children]) {
@@ -282,7 +355,7 @@ function bake(group) {
     }
     const { material } = child;
     if (material.map) continue;
-    const finish = material.roughness > 0.55 ? 'matte' : material.metalness > 0.5 ? 'metal' : 'gloss';
+    const finish = material.emissiveIntensity > 0 ? 'glow' : material.roughness > 0.55 ? 'matte' : material.metalness > 0.5 ? 'metal' : 'gloss';
     if (!finishes.has(finish)) finishes.set(finish, []);
     const list = finishes.get(finish);
     child.updateMatrix();
@@ -310,6 +383,7 @@ const FINISHES = {
   matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
   gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.12, side: THREE.DoubleSide }),
   metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.24, metalness: 0.9, side: THREE.DoubleSide }),
+  glow: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
 };
 
 function buildDriver({ add, box, tube, mat }) {
@@ -327,8 +401,7 @@ function buildDriver({ add, box, tube, mat }) {
   const head = new THREE.Group();
   head.name = 'head';
   head.position.set(0, 0.8, 0.02);
-  add(head, new THREE.SphereGeometry(0.27, 22, 16), mat.paint).scale.set(0.95, 1, 1.05);
-  // Visor, a stripe over the top, and a chin guard.
+  add(head, new THREE.SphereGeometry(0.27, 22, 16), mat.helmet).scale.set(0.95, 1, 1.05);
   add(head, new THREE.SphereGeometry(0.276, 24, 10, Math.PI * 0.16, Math.PI * 0.68, Math.PI * 0.36, Math.PI * 0.2), mat.visor).scale.set(0.97, 1, 1.07);
   const stripe = add(head, new THREE.TorusGeometry(0.268, 0.03, 6, 24, Math.PI * 0.6), mat.trim, 0, 0, 0, 0, Math.PI / 2, 0);
   stripe.rotateZ(0.42);
@@ -337,7 +410,7 @@ function buildDriver({ add, box, tube, mat }) {
   return driver;
 }
 
-function buildWheel(r, w, side, add, mat, knobbly = false) {
+function buildWheel(r, w, side, add, mat, knobbly = false, rimStyle = 'trim', multiSpoke = false) {
   const wheel = new THREE.Group();
   const h = w / 2;
   const profile = [
@@ -345,7 +418,6 @@ function buildWheel(r, w, side, add, mat, knobbly = false) {
     [r, h * 0.62], [0.95 * r, h * 0.9], [0.8 * r, h], [0.58 * r, h * 0.86],
   ].map(([x, y]) => new THREE.Vector2(x, y));
   add(wheel, new THREE.LatheGeometry(profile, 22), mat.rubber, 0, 0, 0, 0, 0, Math.PI / 2);
-  // Tread blocks.
   const blocks = knobbly ? 22 : 32;
   const tread = new THREE.InstancedMesh(new THREE.BoxGeometry(w * 0.34, knobbly ? 0.1 : 0.035, r * (knobbly ? 0.24 : 0.2)), mat.rubber, blocks);
   const o = new THREE.Object3D();
@@ -357,12 +429,13 @@ function buildWheel(r, w, side, add, mat, knobbly = false) {
     tread.setMatrixAt(i, o.matrix);
   }
   wheel.add(tread);
-  // Rim, spokes and nut, on the outer face.
-  add(wheel, new THREE.CylinderGeometry(0.6 * r, 0.6 * r, w * 0.8, 20, 1, true), mat.metal, 0, 0, 0, 0, 0, Math.PI / 2);
+  const rimMat = mat[rimStyle] ?? mat.trim;
+  add(wheel, new THREE.CylinderGeometry(0.6 * r, 0.6 * r, w * 0.8, 20, 1, true), rimStyle === 'glow' ? mat.glow : mat.metal, 0, 0, 0, 0, 0, Math.PI / 2);
   add(wheel, new THREE.CylinderGeometry(0.58 * r, 0.58 * r, 0.02, 20), mat.black, side * h * 0.3, 0, 0, 0, 0, Math.PI / 2);
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    add(wheel, new THREE.BoxGeometry(0.04, r * 0.56, r * 0.16), mat.trim, side * h * 0.5, Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3, a);
+  const spokes = multiSpoke ? 8 : 5;
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / spokes) * Math.PI * 2;
+    add(wheel, new THREE.BoxGeometry(0.04, r * 0.56, r * (multiSpoke ? 0.1 : 0.16)), rimMat, side * h * 0.5, Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3, a);
   }
   add(wheel, new THREE.CylinderGeometry(0.13 * r, 0.16 * r, 0.1, 6), mat.metal, side * h * 0.6, 0, 0, 0, 0, -side * Math.PI / 2);
   return wheel;
@@ -380,10 +453,10 @@ function numberTexture(number, ring) {
   c.arc(64, 64, 57, 0, 7);
   c.stroke();
   c.fillStyle = '#16324a';
-  c.font = 'italic 900 84px "Trebuchet MS", sans-serif';
+  c.font = 'italic 900 72px "Trebuchet MS", sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText(number, 60, 69, 96);
+  c.fillText(String(number).slice(0, 2), 62, 68, 96);
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;

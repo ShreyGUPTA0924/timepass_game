@@ -1,5 +1,4 @@
-// Builds a map's scenery from its layout and theme (themes.js): land, road, walls,
-// trackside and sky. Nothing here moves except what userData.update animates.
+// Builds a map's scenery from its layout, theme, and active weather.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three';
 import { nextSample, poseAt, project, within } from './shared/track.js';
@@ -15,10 +14,11 @@ const smooth = (a, b, v) => {
   return t * t * (3 - 2 * t);
 };
 
-export function buildWorld(track, theme, { light = false } = {}) {
+export function buildWorld(track, theme, { light = false, weather = null } = {}) {
   seed = 42;
   const world = new THREE.Group();
   world.userData.animate = [];
+  world.userData.lightning = 0;
   world.userData.update = (dt, camera) => world.userData.animate.forEach((f) => f(dt, camera));
   if (track.straight) {
     addTestRoad(world, track, theme);
@@ -35,12 +35,18 @@ export function buildWorld(track, theme, { light = false } = {}) {
   if (theme.scenery === 'canyon') addCanyon(world, track, land, density);
   if (theme.scenery === 'city') addCity(world, track, land, density);
   if (theme.scenery === 'sky') addIslands(world, track, density);
+  if (theme.scenery === 'jungle') addJungle(world, track, land, density);
+  if (theme.scenery === 'magma') addMagma(world, track, land, density);
+  if (theme.scenery === 'harbor') addHarbor(world, track, land, density);
   addSky(world, theme);
-  if (theme.snow) addSnow(world, light ? 350 : 800);
+
+  const snowDensity = weather?.snow > 0 ? weather.snow : (theme.snow ? 1 : 0);
+  if (snowDensity > 0) addSnow(world, Math.round((light ? 350 : 800) * snowDensity));
+  if (weather?.rain > 0) addRain(world, Math.round((light ? 450 : 950) * weather.rain), weather.storm);
+  if ((weather?.wind ?? 0) >= 0.45) addWindParticles(world, light ? 220 : 420);
   return world;
 }
 
-/** Only the road, with the distance painted on it every 100 m. */
 function addTestRoad(world, track, theme) {
   const strip = new THREE.Group();
   addRoad(strip, track, theme);
@@ -56,7 +62,6 @@ function addTestRoad(world, track, theme) {
     strip.add(decal(poseAt(track, d), track.roadHalf * 2, 0.35, 0.08, basic({ color: '#fff' })));
   }
   world.add(strip);
-  // Copies beyond both ends, so the join is never seen.
   for (const side of [-1, 1]) {
     const copy = strip.clone();
     copy.position.z = side * track.length;
@@ -80,8 +85,6 @@ export function disposeWorld(world) {
   });
 }
 
-// ---------------------------------------------------------------- helpers
-
 function canvasTexture(w, h, draw, repeat = false) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -101,11 +104,6 @@ const speckle = (c, w, h, count, colors, size) => {
   }
 };
 
-/**
- * A ribbon that follows the road between two edges, given as [lateral, height above it].
- * `color(i)` tints the piece at sample i; `skip(i)` leaves pieces out. The texture's u runs
- * from a to b, and it repeats along the track every `tile` metres.
- */
 function ribbon(track, a, b, { color, map, tile = 16, skip, material }) {
   const positions = [];
   const colors = [];
@@ -135,13 +133,11 @@ function ribbon(track, a, b, { color, map, tile = 16, skip, material }) {
   return mesh;
 }
 
-/** Point an object along the road, tilted with its slope and bank. */
 function settle(object, pose, lift = 0) {
   object.position.set(pose.x, pose.y + lift, pose.z);
   object.rotation.set(-Math.atan(pose.slope), pose.yaw, -Math.atan(pose.bank), 'YXZ');
 }
 
-/** A flat decal on the road. The top of the texture points in the racing direction. */
 function decal(pose, width, length, lift, material) {
   const g = new THREE.PlaneGeometry(width, length).rotateX(-Math.PI / 2).rotateY(Math.PI);
   const mesh = new THREE.Mesh(g, material);
@@ -151,7 +147,6 @@ function decal(pose, width, length, lift, material) {
   return mesh;
 }
 
-/** Give a geometry a flat colour, or a vertical gradient between two colours. */
 function tint(geometry, low, high = low) {
   let g = geometry;
   if (!g.index) g = mergeVertices(g);
@@ -171,7 +166,6 @@ function tint(geometry, low, high = low) {
   return g;
 }
 
-/** A smooth, lumpy ball for foliage and rocks. */
 function blob(radius, detail, lump, flatten = 1) {
   let g = new THREE.IcosahedronGeometry(radius, detail);
   g.deleteAttribute('uv');
@@ -197,7 +191,6 @@ function merged(parts) {
 
 const CHUNK = 90;
 
-/** Instances split into map squares, so what is off screen is never drawn. */
 function scatter(world, geometry, spots, { colors, shadow = true, material = lambert({ vertexColors: true }) } = {}) {
   const chunks = new Map();
   for (const s of spots) {
@@ -225,7 +218,6 @@ function scatter(world, geometry, spots, { colors, shadow = true, material = lam
 
 // ---------------------------------------------------------------- land
 
-/** Ground heights. Near the road the land follows it; further out it rises into hills. */
 function createLand(track, theme) {
   const W = track.wallHalf;
   const { hills = [0, 0, 0, 0] } = theme;
@@ -247,6 +239,12 @@ function createLand(track, theme) {
   const heightAt = (x, z) => {
     const { d, road } = about(x, z);
     if (!theme.land) return -80;
+    if (theme.scenery === 'harbor' && d > W + 14) return -2.2 + Math.sin(x * 0.05) * 0.15;
+    if (theme.scenery === 'magma' && d > W + 18) {
+      const lava = -4 + Math.sin(x * 0.03) * Math.cos(z * 0.03) * 1.2;
+      const ridges = Math.abs(Math.sin(x * 0.035 + z * 0.015) + Math.cos(z * 0.04 - x * 0.02)) * 22 * smooth(65, 210, d);
+      return lava + ridges;
+    }
     const [near, nearWave, far, farWave] = hills;
     const ridges = theme.jagged ? Math.abs(Math.sin(x * 0.033 + z * 0.012) + Math.cos(z * 0.041 - x * 0.015)) * theme.jagged * smooth(60, 220, d) : 0;
     return road - smooth(W, W + 9, d) * 1.1
@@ -269,7 +267,6 @@ function addLand(world, track, theme, { about, heightAt, wave, box }) {
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i) + cx;
     const z = p.getZ(i) + cz;
-    // Tucked well under the road, so the coarse mesh never pokes through it.
     const under = 1 - smooth(track.wallHalf + 3, track.wallHalf + 9, about(x, z).d);
     p.setY(i, heightAt(x, z) - 0.15 - under * 1.4);
   }
@@ -293,7 +290,6 @@ function addLand(world, track, theme, { about, heightAt, wave, box }) {
   land.receiveShadow = true;
   world.add(land);
 
-  // Banks joining the walls to the land.
   const W = track.wallHalf;
   for (const side of [-1, 1]) {
     world.add(ribbon(track, [side * (W + 0.3), -0.15], [side * (W + 9), -1.6], { color: () => theme.verge[1], map: bladeTexture(theme.grain ?? ['#f1f6e2', '#d9e8c4'], theme.smoothGround), tile: 8 }));
@@ -333,7 +329,6 @@ function addRoad(world, track, theme) {
     c.fillStyle = road.base;
     c.fillRect(0, 0, w, h);
     speckle(c, w, h, 26000, road.grain, 2.2);
-    // Darker rubber where everyone drives.
     for (const x of [0.3, 0.42, 0.58, 0.7]) {
       const g = c.createLinearGradient((x - 0.06) * w, 0, (x + 0.06) * w, 0);
       g.addColorStop(0, 'rgba(28,31,37,0)');
@@ -371,7 +366,6 @@ function addRoad(world, track, theme) {
     world.add(ribbon(track, [-W, 0], [-R, 0.01], { color: mown, map: verge, tile: 4 }));
     world.add(ribbon(track, [R, 0.01], [W, 0], { color: mown, map: verge, tile: 4 }));
   } else {
-    // A floating road: edges, sides and an underside.
     for (const side of [-1, 1]) {
       world.add(ribbon(track, [side * R, 0.02], [side * W, 0.02], { color: () => '#f4f1fb', skip: isOpen }));
       world.add(ribbon(track, [side * W, 0.02], [side * (W - 1.5), -1.6], { color: () => '#c9bfe8', skip: isOpen }));
@@ -390,7 +384,6 @@ function addRoad(world, track, theme) {
   }, true);
 
   const banner = canvasTexture(128, 2048, (c, w, h) => {
-    // u runs up the wall and v along it, so the writing is drawn sideways.
     const each = h / theme.banners.length;
     theme.banners.forEach(([back, front, text], i) => {
       c.fillStyle = back;
@@ -408,7 +401,6 @@ function addRoad(world, track, theme) {
       c.fillRect(0, i * each, w, 4);
     });
   }, true);
-  // Seen from the road, left and right walls run in opposite reading directions.
   const bannerLeft = banner.clone();
   bannerLeft.repeat.y = -1;
   bannerLeft.needsUpdate = true;
@@ -416,9 +408,7 @@ function addRoad(world, track, theme) {
   for (const side of [-1, 1]) {
     world.add(ribbon(track, [side * (R - 0.35), 0.05], [side * (R + 0.75), 0.1], { map: kerb, tile: 5 }));
     const map = side > 0 ? banner : bannerLeft;
-    const material = theme.glow
-      ? basic({ map, side: THREE.DoubleSide, vertexColors: true })
-      : null;
+    const material = theme.glow ? basic({ map, side: THREE.DoubleSide, vertexColors: true }) : null;
     const tone = theme.glow ? { color: () => '#8f8fa8' } : {};
     world.add(ribbon(track, [side * W, 0], [side * W, 1.05], { map, tile: 48, skip: isOpen, material, ...tone }));
     world.add(ribbon(track, [side * W, 1.05], [side * (W + 0.45), 1.05], { color: () => theme.wallTop, skip: isOpen }));
@@ -429,7 +419,6 @@ function addRoad(world, track, theme) {
       world.add(ribbon(track, [side * (R - 0.75), 0.06], [side * (R - 0.45), 0.06], { material: basic({ color: neon, side: THREE.DoubleSide }) }));
     }
     if (track.open) {
-      // Warning stripes where there is nothing to catch you.
       world.add(ribbon(track, [side * (R - 1.1), 0.06], [side * (R - 0.35), 0.06], { color: stripe(2, '#ffc83d', '#2b2440'), skip: (i) => !isOpen(i) }));
     }
   }
@@ -466,7 +455,29 @@ function addRoad(world, track, theme) {
   });
   for (const pad of track.pads) world.add(decal(pad, pad.halfWidth * 2, pad.halfLength * 2, 0.09, basic({ map: padTexture })));
 
-  // Chevrons painted on the way up to each jump.
+  // Fuel / Pit refill pads on the road.
+  if (track.fuelPads?.length) {
+    const fuelTex = canvasTexture(256, 320, (c, w, h) => {
+      const g = c.createLinearGradient(0, h, 0, 0);
+      g.addColorStop(0, '#137a4b');
+      g.addColorStop(1, '#3dff8f');
+      c.fillStyle = g;
+      c.beginPath();
+      c.roundRect(6, 6, w - 12, h - 12, 24);
+      c.fill();
+      c.strokeStyle = '#e8fff2';
+      c.lineWidth = 10;
+      c.stroke();
+      c.fillStyle = '#0c3a24';
+      c.font = '900 62px "Trebuchet MS", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('FUEL', w / 2, h * 0.36);
+      c.fillText('⛽', w / 2, h * 0.68);
+    });
+    for (const fpad of track.fuelPads) world.add(decal(fpad, fpad.halfWidth * 2, fpad.halfLength * 2, 0.085, basic({ map: fuelTex, opacity: 0.9 })));
+  }
+
   const jumpTexture = canvasTexture(512, 256, (c) => {
     c.strokeStyle = 'rgba(255,255,255,.85)';
     c.lineWidth = 26;
@@ -495,9 +506,8 @@ function addTunnel(world, track, theme) {
   const ribs = (i) => (i % 14 < 2 ? '#d8dbe2' : '#8b919c');
   for (let k = 0; k < 10; k++) {
     world.add(ribbon(track, points[k], points[k + 1], { color: ribs, skip }));
-    // A rocky, snow-capped shell outside.
     const out = ([x, y]) => [x * 1.12, y * 1.16 + 0.3];
-    world.add(ribbon(track, out(points[k]), out(points[k + 1]), { color: (i) => (k > 2 && k < 7 ? '#eef4fb' : i % 6 < 3 ? '#7d8794' : '#727c89'), skip }));
+    world.add(ribbon(track, out(points[k]), out(points[k + 1]), { color: (i) => (k > 2 && k < 7 ? (theme.scenery === 'jungle' ? '#3d6e35' : '#eef4fb') : i % 6 < 3 ? '#7d8794' : '#727c89'), skip }));
   }
   for (const x of [-4.2, 4.2]) {
     world.add(ribbon(track, [x - 0.25, 8.15], [x + 0.25, 8.15], { material: basic({ color: theme.tunnelLight ?? '#ffe9b0', side: THREE.DoubleSide }), skip: (i) => skip(i) || i % 10 > 5 }));
@@ -514,7 +524,6 @@ function addTrackside(world, track, theme, land) {
     const edge = poseAt(track, distance, Math.sign(lateral) * W);
     return { x: p.x, z: p.z, y: edge.y - 0.35 - Math.max(0, Math.abs(lateral) - W) * 0.15, turn: p.yaw };
   };
-  // A spot is clear when no other piece of road is nearby.
   const clear = (s, room) => {
     const p = project(track, s.x, s.z);
     const c = track.samples[p.index];
@@ -522,7 +531,6 @@ function addTrackside(world, track, theme, land) {
   };
 
   if (theme.land) {
-    // Lamps and flags: regular poles flicking past are what make speed visible.
     const lamps = [];
     const flags = [];
     for (let d = 12; d < track.length - 8; d += 18) {
@@ -542,7 +550,7 @@ function addTrackside(world, track, theme, land) {
     scatter(world, new THREE.SphereGeometry(theme.glow ? 0.4 : 0.24, 12, 8).translate(1.25, 7.86, 0), lamps, {
       material: basic({ color: theme.lamp ?? '#fff3bd' }), shadow: false,
     });
-    if (!theme.glow) {
+    if (!theme.glow && theme.flags) {
       scatter(world, merged([tint(new THREE.CylinderGeometry(0.05, 0.07, 5.2, 8).translate(0, 2, 0), '#e8e4d8'), tint(new THREE.SphereGeometry(0.11, 10, 8).translate(0, 4.65, 0), '#ffc83d')]), flags);
       const cloth = new THREE.PlaneGeometry(1.5, 0.95, 8, 1).translate(0.78, 4.05, 0);
       for (let i = 0; i < cloth.attributes.position.count; i++) {
@@ -554,7 +562,6 @@ function addTrackside(world, track, theme, land) {
     }
   }
 
-  // Tyre stacks and arrow boards on the outside of the bends.
   const stacks = [];
   const boards = [];
   for (let i = 0; i < track.count; i += 2) {
@@ -582,7 +589,6 @@ function addTrackside(world, track, theme, land) {
   });
   for (const right of [true, false]) {
     const list = boards.filter((b) => b.right === right);
-    // Boards face drivers arriving, so they look back along the track.
     const face = new THREE.PlaneGeometry(3.4, 1.7).translate(0, 2.7, 0.06).rotateY(Math.PI);
     if (!right) face.attributes.uv.array.forEach((v, k, uv) => k % 2 === 0 && (uv[k] = 1 - v));
     scatter(world, face, list, { material: theme.glow ? basic({ map: arrows }) : lambert({ map: arrows }), shadow: false });
@@ -593,7 +599,6 @@ function addTrackside(world, track, theme, land) {
     ]), list);
   }
 
-  // Arches over the road.
   theme.arches.forEach(([s, text, back, front]) => {
     if (!covered(s * track.length)) world.add(buildArch(poseAt(track, s * track.length), W, text, back, front));
   });
@@ -606,7 +611,6 @@ function buildArch(pose, W, text, back, front) {
   const metal = lambert({ color: '#e3e0d6' });
   const span = W + 1.3;
   for (const side of [-1, 1]) {
-    // A lattice tower: four legs with braces.
     const parts = [];
     for (const [dx, dz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) parts.push(new THREE.CylinderGeometry(0.09, 0.09, 10, 8).translate(dx, 3, dz));
     for (let y = 0.6; y < 7.6; y += 1.2) {
@@ -667,7 +671,6 @@ function addGrandstands(world, track, clear, { heightAt }) {
     mesh.castShadow = mesh.receiveShadow = true;
     stand.add(mesh);
     stand.position.set(p.x, heightAt(p.x, p.z) + 0.4, p.z);
-    // The stand's back is +z; turn it so the front faces the road.
     stand.rotation.y = p.yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
     stand.updateMatrixWorld(true);
     world.add(stand);
@@ -714,7 +717,6 @@ function addBalloons(world, track, colors) {
 
 // ---------------------------------------------------------------- scenery sets
 
-/** Returns spots(count, near, far, size): clear places between two distances from the road. */
 function finder(track, { heightAt, box }, reach = 130) {
   const stands = STAND_AT(track).map(([d, side]) => poseAt(track, d, side * (track.wallHalf + 9)));
   const distanceTo = (x, z) => {
@@ -740,6 +742,18 @@ const rockGeometry = (low, high) => merged([
   tint(blob(1, 2, 0.14, 0.72).translate(0, 0.35, 0), low, high),
   tint(blob(0.5, 1, 0.16, 0.8).translate(1.05, 0.15, 0.35), low, high),
 ]);
+
+function palmGeometry() {
+  const parts = [];
+  for (let i = 0; i < 6; i++) {
+    parts.push(tint(new THREE.CylinderGeometry(0.28 - i * 0.02, 0.32 - i * 0.02, 1.4, 7).translate(Math.sin(i * 0.22) * 0.4, 0.7 + i * 1.3, 0), '#6b472c', '#8a5d3b'));
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    parts.push(tint(new THREE.ConeGeometry(0.7, 3.6, 5).rotateZ(1.2).translate(1.8, 7.6, 0).rotateY(a), '#2d8a45', '#6ad166'));
+  }
+  return merged(parts);
+}
 
 function addMeadow(world, track, theme, land, density) {
   const spots = finder(track, land);
@@ -778,11 +792,9 @@ function addFrost(world, track, land, density) {
   scatter(world, pineGeometry('#2a5a56', '#f4f9ff'), spots(n(420), W + 5, 150, [0.8, 1.7]), { colors: ['#ffffff', '#e8f2fb'] });
   scatter(world, rockGeometry('#5f6a78', '#eef4fb'), spots(n(170), W + 4, 110, [0.7, 3]));
   scatter(world, tint(blob(1, 2, 0.1, 0.55).translate(0, 0.2, 0), '#dbe8f5', '#ffffff'), spots(n(200), W + 2.5, 60, [0.7, 2]), { shadow: false });
-  // Ice crystals.
   const shards = [[0, 0, 2.6, 0], [0.5, 0.2, 1.7, 0.35], [-0.5, 0.1, 1.5, -0.4], [0.1, -0.5, 1.3, 0.2]].map(([x, z, h, lean]) =>
     tint(new THREE.ConeGeometry(0.34, h, 5).translate(0, h / 2, 0).rotateZ(-lean).translate(x, 0, z), '#4aa8e0', '#e2f8ff'));
   scatter(world, merged(shards), spots(n(70), W + 3, 45, [0.7, 1.6]));
-  // Log cabins with lit windows.
   scatter(world, merged([
     tint(new THREE.BoxGeometry(5, 4, 4).translate(0, 1.2, 0), '#6b452b', '#8a5c3a'),
     tint(new THREE.CylinderGeometry(0.01, 3.7, 2.4, 4).rotateY(Math.PI / 4).scale(1.05, 1, 0.85).translate(0, 4.3, 0), '#dfeaf6', '#ffffff'),
@@ -794,7 +806,6 @@ function addCanyon(world, track, land, density) {
   const spots = finder(track, land);
   const W = track.wallHalf;
   const n = (count) => Math.round(count * density);
-  // Layered mesas and spires.
   const mesa = (radii) => {
     const bands = ['#8f3f22', '#b8552c', '#d9793f', '#c4602f', '#e39a5a', '#b8552c', '#d9793f'];
     const parts = [];
@@ -818,14 +829,12 @@ function addCanyon(world, track, land, density) {
   scatter(world, mesa([[12, 4], [10.5, 5], [9.6, 4], [9, 5], [8.6, 3], [8.2, 2]]), spots(n(34), W + 26, 150, [0.9, 2.2], 2));
   scatter(world, mesa([[3.4, 3], [2.5, 4], [2, 4], [1.7, 4], [2.1, 2], [1.6, 1.4]]), spots(n(46), W + 10, 110, [0.8, 1.7], 1));
   scatter(world, rockGeometry('#8f3f22', '#e0904f'), spots(n(190), W + 4, 90, [0.5, 2.4]));
-  // Cacti.
   const arm = (x, y, up, side) => [
     tint(new THREE.CapsuleGeometry(0.17, 0.6, 3, 8).rotateZ(Math.PI / 2).translate(side * 0.45 + x, y, 0), '#2f7d4a', '#4fa763'),
     tint(new THREE.CapsuleGeometry(0.17, up, 3, 8).translate(side * 0.85 + x, y + up / 2, 0), '#2f7d4a', '#5cb870'),
   ];
   scatter(world, merged([tint(new THREE.CapsuleGeometry(0.3, 2.6, 4, 10).translate(0, 1.5, 0), '#2a6f42', '#5cb870'), ...arm(0, 1.4, 0.9, 1), ...arm(0, 1.9, 0.7, -1)]), spots(n(160), W + 3, 70, [0.8, 1.6]));
   scatter(world, tint(blob(0.6, 1, 0.2, 0.7).translate(0, 0.3, 0), '#8a7a3a', '#c9b45a'), spots(n(260), W + 2, 60, [0.5, 1.3]), { shadow: false });
-  // Natural rock arches over the road.
   for (const s of [0.16, 0.5, 0.86]) {
     const pose = poseAt(track, s * track.length);
     const g = new THREE.TorusGeometry(W + 4, 3.2, 10, 26, Math.PI);
@@ -870,7 +879,6 @@ function addCity(world, track, land, density) {
       scatter(world, new THREE.BoxGeometry(bw + 0.5, 0.5, bw + 0.5).translate(0, bh - 1.8, 0), list, { colors: ['#ff2f92', '#22e6ff', '#9d5cff', '#ffd23d'], material: basic({}), shadow: false });
     }
   });
-  // Glowing rings over the road and floating billboards.
   for (let s = 0.12; s < 1; s += 0.11) {
     const pose = poseAt(track, s * track.length);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(W + 0.8, 0.22, 8, 48), basic({ color: ['#ff2f92', '#22e6ff', '#9d5cff'][Math.round(s * 100) % 3] }));
@@ -900,7 +908,6 @@ function addCity(world, track, land, density) {
 }
 
 function addIslands(world, track, density) {
-  // Floating islands: grass on top, rock tapering below.
   const profile = [[0.01, -9], [2, -7.5], [4.4, -4.5], [6.6, -1.6], [7.6, -0.2], [7.4, 0.5], [0.01, 0.9]].map(([x, y]) => new THREE.Vector2(x, y));
   const rock = new THREE.LatheGeometry(profile, 18);
   const p = rock.attributes.position;
@@ -939,7 +946,6 @@ function addIslands(world, track, density) {
   scatter(world, broadleafGeometry('#d25b9b', '#ffc4e4'), trees.filter((_, i) => i % 2), { colors: ['#ffffff', '#ffe0f2'] });
   scatter(world, broadleafGeometry(), trees.filter((_, i) => i % 2 === 0), { colors: ['#ffffff', '#f5ffd0'] });
 
-  // A sea of clouds far below, and slow rings to race through.
   const sea = Array.from({ length: Math.round(150 * density) }, () => ({ x: between(-420, 420), z: between(-480, 380), y: between(-38, -22), size: between(3, 8), tall: 0.55, turn: rand() * 6 }));
   scatter(world, cloudGeometry(), sea, { shadow: false, material: lambert({ vertexColors: true, emissive: '#8d88b8' }) });
   for (let s = 0.08; s < 1; s += 0.09) {
@@ -949,13 +955,112 @@ function addIslands(world, track, density) {
   }
 }
 
+function addJungle(world, track, land, density) {
+  const spots = finder(track, land);
+  const W = track.wallHalf;
+  const n = (count) => Math.round(count * density);
+  scatter(world, palmGeometry(), spots(n(240), W + 5, 130, [0.85, 1.5]), { colors: ['#ffffff', '#e6ffe0'] });
+  scatter(world, broadleafGeometry('#1c572b', '#4eb857'), spots(n(190), W + 7, 135, [0.9, 1.6]), { colors: ['#ffffff', '#d8f5cc'] });
+  scatter(world, rockGeometry('#5e635a', '#9ea399'), spots(n(110), W + 3.5, 95, [0.6, 1.9]));
+  // Ancient stone temple ruins & mossy pillars along the road.
+  const ruin = merged([
+    tint(new THREE.BoxGeometry(3.2, 6, 3.2).translate(0, 2.5, 0), '#6d695e', '#9e9786'),
+    tint(new THREE.BoxGeometry(3.8, 0.8, 3.8).translate(0, 5.8, 0), '#827c6e', '#b0a996'),
+    tint(new THREE.BoxGeometry(2.6, 1.2, 2.6).translate(0, 6.7, 0), '#4a7a42', '#75a858'),
+  ]);
+  scatter(world, ruin, spots(n(24), W + 9, 65, [0.9, 1.4]));
+  // Temple torch arches.
+  for (const s of [0.19, 0.78]) {
+    const pose = poseAt(track, s * track.length);
+    const stone = lambert({ color: '#8f8776' });
+    const g = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.8, 8.5, 1.8), stone);
+      col.position.set(side * (W + 1.4), 4, 0);
+      g.add(col);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry((W + 2.4) * 2, 1.6, 2.2), stone);
+    lintel.position.y = 8.4;
+    g.add(lintel);
+    settle(g, pose);
+    world.add(g);
+  }
+}
+
+function addMagma(world, track, land, density) {
+  const spots = finder(track, land);
+  const W = track.wallHalf;
+  const n = (count) => Math.round(count * density);
+  // Molten lava plane underneath the ridge.
+  const lava = new THREE.Mesh(
+    new THREE.PlaneGeometry(1100, 1100).rotateX(-Math.PI / 2),
+    basic({ color: '#ff521b' }),
+  );
+  lava.position.set((land.box.x0 + land.box.x1) / 2, -2.5, (land.box.z0 + land.box.z1) / 2);
+  world.add(lava);
+
+  // Obsidian volcanic spires & glowing magma crystals.
+  const spire = merged([
+    tint(new THREE.ConeGeometry(2.8, 12, 6).translate(0, 5, 0), '#241b1e', '#4d3c40'),
+    tint(new THREE.ConeGeometry(1.4, 7, 5).translate(1.8, 3, 0.9), '#ff521b', '#ffc83d'),
+  ]);
+  scatter(world, spire, spots(n(140), W + 8, 145, [0.8, 2.1], 1.5));
+  scatter(world, rockGeometry('#2e2528', '#5c4442'), spots(n(160), W + 3.5, 90, [0.6, 2.2]));
+
+  // Rising glowing embers.
+  const count = Math.round(450 * density);
+  const pos = new Float32Array(count * 3);
+  const size = 60;
+  for (let i = 0; i < count * 3; i++) pos[i] = (Math.random() - 0.5) * size;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const embers = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ff9d1e', size: 0.22, transparent: true, opacity: 0.85, depthWrite: false }));
+  embers.frustumCulled = false;
+  world.add(embers);
+  const wrap = (v, c) => c + ((((v - c) % size) + size * 1.5) % size) - size / 2;
+  world.userData.animate.push((dt, camera) => {
+    const c = camera.position;
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = wrap(pos[i * 3] + Math.sin(i + pos[i * 3 + 1]) * dt * 0.8, c.x);
+      pos[i * 3 + 1] = wrap(pos[i * 3 + 1] + dt * (2.5 + (i % 4) * 0.8), c.y);
+      pos[i * 3 + 2] = wrap(pos[i * 3 + 2] + dt * 0.5, c.z);
+    }
+    g.attributes.position.needsUpdate = true;
+  });
+}
+
+function addHarbor(world, track, land, density) {
+  const spots = finder(track, land);
+  const W = track.wallHalf;
+  const n = (count) => Math.round(count * density);
+  // Boats & buoys floating in the surrounding harbor bay.
+  const boat = merged([
+    tint(new THREE.BoxGeometry(4.5, 1.8, 10).translate(0, 0.5, 0), '#f4f1e8', '#ffffff'),
+    tint(new THREE.BoxGeometry(3.2, 1.6, 4.2).translate(0, 2.0, -1), '#1f62a8', '#2f9bff'),
+    tint(new THREE.CylinderGeometry(0.12, 0.12, 5.5, 8).translate(0, 3.8, 1.5), '#c9972b'),
+  ]);
+  scatter(world, boat, spots(n(28), W + 24, 150, [0.9, 1.5], -1.8), { colors: ['#ffffff', '#fff8eb'] });
+  const buoy = merged([
+    tint(new THREE.CylinderGeometry(0.8, 1.0, 1.2, 12).translate(0, 0.3, 0), '#e8352e', '#ff6a4d'),
+    tint(new THREE.ConeGeometry(0.5, 1.8, 10).translate(0, 1.6, 0), '#ffc83d'),
+  ]);
+  scatter(world, buoy, spots(n(45), W + 10, 65, [0.8, 1.1], -1.6));
+  // Lighthouse near the start bay.
+  const p = poseAt(track, track.length * 0.25, W + 36);
+  const lh = new THREE.Group();
+  lh.add(new THREE.Mesh(tint(new THREE.CylinderGeometry(2.2, 3.8, 26, 16).translate(0, 13, 0), '#e8352e', '#f7f5ee'), lambert({ vertexColors: true })));
+  lh.add(new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12).translate(0, 27, 0), basic({ color: '#ffe9a0' })));
+  lh.position.set(p.x, -2, p.z);
+  world.add(lh);
+}
+
 function pineGeometry(low = '#1c5c3a', high = '#4fb069') {
   const parts = [tint(new THREE.CylinderGeometry(0.22, 0.42, 2.4, 9).translate(0, 1.2, 0), '#5e3b25', '#8a5a3b')];
   [[2.5, 2.9, 2.9], [2.1, 2.6, 4.4], [1.65, 2.3, 5.8], [1.15, 2.1, 7.1]].forEach(([r, h, y], tier) => {
     const g = new THREE.ConeGeometry(r, h, 22, 3, true);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
-      const down = (h / 2 - p.getY(i)) / h; // 0 at the tip, 1 at the hem
+      const down = (h / 2 - p.getY(i)) / h;
       const angle = Math.atan2(p.getZ(i), p.getX(i));
       const wave = 1 + down * 0.13 * Math.cos(angle * 11 + tier);
       p.setX(i, p.getX(i) * wave);
@@ -982,7 +1087,7 @@ function broadleafGeometry(low = '#2d7a35', high = '#86c94f') {
   return merged(parts);
 }
 
-// ---------------------------------------------------------------- sky
+// ---------------------------------------------------------------- sky & weather particles
 
 function cloudGeometry() {
   const puff = merged([[4, 0, 0, 0], [3, 3.6, -0.4, 0.5], [3.1, -3.7, -0.3, -0.4], [2.2, 6.3, -0.9, 0], [2.1, -6.3, -0.9, 0.3], [2.6, 1, 1.5, -1.2]]
@@ -1045,18 +1150,91 @@ function addSnow(world, count) {
     c.arc(16, 16, 14, 0, 7);
     c.fill();
   });
-  const snow = new THREE.Points(g, new THREE.PointsMaterial({ color: '#fff', size: 0.15, map: flake, transparent: true, opacity: 0.9, depthWrite: false }));
+  const snow = new THREE.Points(g, new THREE.PointsMaterial({ color: '#fff', size: 0.16, map: flake, transparent: true, opacity: 0.9, depthWrite: false }));
   snow.frustumCulled = false;
   world.add(snow);
   const wrap = (v, centre) => centre + ((((v - centre) % size) + size * 1.5) % size) - size / 2;
-  // Flakes live in world space and wrap around the camera, so they stream past at speed.
   world.userData.animate.push((dt, camera) => {
     const c = camera.position;
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = wrap(positions[i * 3] + dt * 1.2, c.x);
-      positions[i * 3 + 1] = wrap(positions[i * 3 + 1] - dt * (2 + (i % 5) * 0.5), c.y);
-      positions[i * 3 + 2] = wrap(positions[i * 3 + 2] + dt * 0.6, c.z);
+      positions[i * 3] = wrap(positions[i * 3] + dt * 1.8, c.x);
+      positions[i * 3 + 1] = wrap(positions[i * 3 + 1] - dt * (2.5 + (i % 5) * 0.6), c.y);
+      positions[i * 3 + 2] = wrap(positions[i * 3 + 2] + dt * 0.8, c.z);
     }
     g.attributes.position.needsUpdate = true;
+  });
+}
+
+function addRain(world, count, storm = false) {
+  const size = 46;
+  const drops = Array.from({ length: count }, () => ({
+    x: (Math.random() - 0.5) * size,
+    y: (Math.random() - 0.5) * size,
+    z: (Math.random() - 0.5) * size,
+  }));
+  const mesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.028, 1.35, 0.028),
+    new THREE.MeshBasicMaterial({ color: '#cfeaff', transparent: true, opacity: 0.55, depthWrite: false }),
+    count,
+  );
+  mesh.frustumCulled = false;
+  world.add(mesh);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, 0, 0.18));
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3(1, 1, 1);
+  const wrap = (v, centre) => centre + ((((v - centre) % size) + size * 1.5) % size) - size / 2;
+  let nextFlash = 4;
+  world.userData.animate.push((dt, camera) => {
+    const c = camera.position;
+    for (let i = 0; i < count; i++) {
+      const d = drops[i];
+      d.x = wrap(d.x - dt * 4, c.x);
+      d.y = wrap(d.y - dt * 34, c.y);
+      d.z = wrap(d.z - dt * 2, c.z);
+      mesh.setMatrixAt(i, m.compose(pos.set(d.x, d.y, d.z), q, scale));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (storm) {
+      nextFlash -= dt;
+      if (nextFlash <= 0) {
+        world.userData.lightning = 1;
+        nextFlash = 5 + Math.random() * 8;
+      } else {
+        world.userData.lightning = Math.max(0, world.userData.lightning - dt * 3.5);
+      }
+    }
+  });
+}
+
+function addWindParticles(world, count) {
+  const size = 50;
+  const streaks = Array.from({ length: count }, () => ({
+    x: (Math.random() - 0.5) * size,
+    y: (Math.random() - 0.5) * 18,
+    z: (Math.random() - 0.5) * size,
+  }));
+  const mesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1.8, 0.03, 0.03),
+    new THREE.MeshBasicMaterial({ color: '#fff8e6', transparent: true, opacity: 0.35, depthWrite: false }),
+    count,
+  );
+  mesh.frustumCulled = false;
+  world.add(mesh);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3(1, 1, 1);
+  const wrap = (v, centre) => centre + ((((v - centre) % size) + size * 1.5) % size) - size / 2;
+  world.userData.animate.push((dt, camera) => {
+    const c = camera.position;
+    for (let i = 0; i < count; i++) {
+      const s = streaks[i];
+      s.x = wrap(s.x + dt * 22, c.x);
+      s.y = wrap(s.y + Math.sin(i + s.x * 0.2) * dt * 2, c.y);
+      s.z = wrap(s.z + dt * 9, c.z);
+      mesh.setMatrixAt(i, m.compose(pos.set(s.x, s.y, s.z), q, scale));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
   });
 }

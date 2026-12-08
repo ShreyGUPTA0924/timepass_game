@@ -221,8 +221,9 @@ export const currentFlag = (v) => (Object.hasOwn(REPLACED, v ?? '') ? REPLACED[v
 export const isFlag = (v) => typeof v === 'string' && (Object.hasOwn(MASCOTS, v) || VALID.test(v));
 
 /** The first one or two visible characters; an emoji counts as one. */
+const BLOCKED_WORDS = /\b(fuck|shit|bitch|cunt|nigger|faggot|retard|slut|whore|dick)\b/gi;
 export function firstCharacters(text) {
-  const clean = text.trim().replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '');
+  const clean = text.trim().replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '').replace(BLOCKED_WORDS, '');
   const parts = window.Intl?.Segmenter
     ? [...new Intl.Segmenter().segment(clean)].map((s) => s.segment)
     : [...clean];

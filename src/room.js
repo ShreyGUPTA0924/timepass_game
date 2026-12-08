@@ -1,39 +1,36 @@
 // One game room: the lobby, and the race while it runs.
 import { DurableObject } from 'cloudflare:workers';
-import { KARTS } from '../public/js/shared/karts.js';
+import { DEFAULT_CUSTOM, KARTS, sanitizeCustom } from '../public/js/shared/karts.js';
 import { TRACKS } from '../public/js/shared/tracks.js';
+import { WEATHER_CHOICES } from '../public/js/shared/weather.js';
 import { BOT_CHOICES, MAX_PLAYERS, PROTOCOL, SEND_MS } from '../public/js/shared/wire.js';
 import { RaceSession } from './session.js';
 
-const IDLE_MS = 6 * 60 * 60 * 1000; // delete rooms after 6 hours without activity
+const IDLE_MS = 6 * 60 * 60 * 1000;
 const NAME_MAX = 14;
 const MAX_SOCKETS = 14;
-const HOLD_SEAT_MS = 2 * 60_000; // someone offline longer than this loses their seat
-const MAX_MESSAGE = 600;
+const HOLD_SEAT_MS = 2 * 60_000;
+const MAX_MESSAGE = 1200;
 const MAX_PER_SECOND = 60;
+const EMOTES = new Set(['GG!', 'Rematch!', 'Close one!', 'Watch out!', 'Nice hit!']);
+const BLOCKED_WORDS = /\b(fuck|shit|bitch|cunt|nigger|faggot|retard|slut|whore|dick)\b/gi;
 
-/**
- * The lobby is kept in storage, so it survives the room sleeping. A race lives only in
- * memory: its timer keeps the room awake, and if the room restarts everyone is back in the lobby.
- */
 export class RaceRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.room = null;
     this.session = null;
     this.timer = null;
-    this.traffic = new WeakMap(); // socket -> messages this second
+    this.traffic = new WeakMap();
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get('room')) ?? null;
     });
-    // Answer keep-alive pings without waking the room.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
-  /** RPC: claim this room. Returns false if the code is already in use. */
   async create(code) {
     if (this.room) return false;
-    this.room = { code, hostId: null, players: [], bots: 'smart', lastActivity: Date.now() };
+    this.room = { code, hostId: null, players: [], bots: 'smart', weather: 'auto', fuel: true, lastActivity: Date.now() };
     await this.save();
     await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     return true;
@@ -41,7 +38,7 @@ export class RaceRoom extends DurableObject {
 
   async fetch() {
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server); // hibernation-friendly accept
+    this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ playerId: null });
     if (!this.room) this.fail(server, 'NO_ROOM', "That room doesn't exist, or it has expired.");
     else if (this.ctx.getWebSockets().length > MAX_SOCKETS) this.fail(server, 'FULL', 'That room is full.');
@@ -60,8 +57,6 @@ export class RaceRoom extends DurableObject {
     this.room = null;
   }
 
-  // ---------------------------------------------------------------- messages
-
   async webSocketMessage(ws, data) {
     if (typeof data !== 'string' || data.length > MAX_MESSAGE || !this.room || this.tooFast(ws)) return;
     let msg;
@@ -79,7 +74,11 @@ export class RaceRoom extends DurableObject {
       case 'u': return this.session?.use(playerId);
       case 'w': return this.session?.swap(playerId);
       case 'me': return this.onMe(playerId, msg);
+      case 'ready': return this.onReady(playerId, msg);
+      case 'emote': return this.onEmote(playerId, msg);
       case 'bots': return this.onBots(playerId, msg);
+      case 'weather': return this.onWeather(playerId, msg);
+      case 'fuel': return this.onFuel(playerId, msg);
       case 'start': return this.onStart(ws, playerId);
       case 'leave': return this.onLeave(ws, playerId);
     }
@@ -87,7 +86,7 @@ export class RaceRoom extends DurableObject {
 
   async webSocketClose(ws) {
     try {
-      ws.close(); // finish the closing handshake, so the browser can reconnect at once
+      ws.close();
     } catch {
       // Already closed.
     }
@@ -111,22 +110,28 @@ export class RaceRoom extends DurableObject {
     if (msg.v !== PROTOCOL) return this.fail(ws, 'VERSION', 'A new version of the game is out. Please refresh the page.');
     let player = typeof msg.token === 'string' ? r.players.find((p) => p.token === msg.token) : null;
     if (player) {
-      // Returning: give them their seat back, and close any older tab of theirs.
       for (const other of this.socketsOf(player.id)) if (other !== ws) this.fail(other, 'REPLACED', 'You joined from another tab.');
     } else {
       if (r.players.length >= MAX_PLAYERS) {
-        // Someone who left earlier may be holding a seat they no longer need.
         const spare = r.players.find((p) => !p.connected && !this.session?.seats.has(p.id));
         if (!spare) return this.fail(ws, 'FULL', 'That room is full.');
         r.players = r.players.filter((p) => p !== spare);
       }
-      player = { id: crypto.randomUUID().slice(0, 8), token: crypto.randomUUID(), kart: 'comet', flag: 'fox', map: TRACKS[0].id };
+      player = {
+        id: crypto.randomUUID().slice(0, 8),
+        token: crypto.randomUUID(),
+        kart: 'comet',
+        flag: 'fox',
+        map: TRACKS[0].id,
+        custom: { ...DEFAULT_CUSTOM },
+        ready: false,
+      };
       player.name = this.freeName(cleanName(msg.name) || 'Player');
       r.players.push(player);
     }
     player.connected = true;
     player.goneAt = null;
-    player.link = crypto.randomUUID(); // which connection is theirs now
+    player.link = crypto.randomUUID();
     this.choose(player, msg);
     ws.serializeAttachment({ playerId: player.id, link: player.link });
     this.pickHost();
@@ -151,9 +156,35 @@ export class RaceRoom extends DurableObject {
     await this.changed();
   }
 
+  async onReady(playerId, msg) {
+    const player = this.player(playerId);
+    if (!player) return;
+    player.ready = Boolean(msg.ready);
+    await this.changed();
+  }
+
+  onEmote(playerId, msg) {
+    const player = this.player(playerId);
+    if (!player || !EMOTES.has(msg.text)) return;
+    const payload = { t: 'emote', id: player.id, name: player.name, text: msg.text };
+    for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.playerId) this.send(ws, payload);
+  }
+
   async onBots(playerId, msg) {
     if (playerId !== this.room.hostId || !BOT_CHOICES.includes(msg.level)) return;
     this.room.bots = msg.level;
+    await this.changed();
+  }
+
+  async onWeather(playerId, msg) {
+    if (playerId !== this.room.hostId || !WEATHER_CHOICES.includes(msg.weather)) return;
+    this.room.weather = msg.weather;
+    await this.changed();
+  }
+
+  async onFuel(playerId, msg) {
+    if (playerId !== this.room.hostId) return;
+    this.room.fuel = Boolean(msg.fuel);
     await this.changed();
   }
 
@@ -162,9 +193,22 @@ export class RaceRoom extends DurableObject {
     if (playerId !== r.hostId || this.session) return;
     const now = Date.now();
     r.players = r.players.filter((p) => p.connected || now - (p.goneAt ?? 0) < HOLD_SEAT_MS);
-    // Someone who dropped out a moment ago still gets a place; a bot drives until they are back.
-    const grid = [...r.players].sort(() => Math.random() - 0.5);
-    this.session = new RaceSession({ trackId: this.votedMap(), players: grid, bots: r.bots, seed: Math.floor(Math.random() * 2 ** 31), now });
+    for (const p of r.players) p.ready = false;
+    // Unbiased Fisher-Yates shuffle for grid order.
+    const grid = [...r.players];
+    for (let i = grid.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [grid[i], grid[j]] = [grid[j], grid[i]];
+    }
+    this.session = new RaceSession({
+      trackId: this.votedMap(),
+      players: grid,
+      bots: r.bots,
+      weather: r.weather ?? 'auto',
+      fuel: r.fuel ?? true,
+      seed: Math.floor(Math.random() * 2 ** 31),
+      now,
+    });
     for (const p of r.players) if (!p.connected) this.session.leave(p.id);
     this.timer = setInterval(() => this.tick(), SEND_MS);
     await this.changed();
@@ -187,15 +231,13 @@ export class RaceRoom extends DurableObject {
     const { playerId, link } = ws.deserializeAttachment() ?? {};
     if (!playerId || !this.room) return;
     const player = this.player(playerId);
-    if (!player || player.link !== link) return; // they already reconnected elsewhere
+    if (!player || player.link !== link) return;
     player.connected = false;
     player.goneAt = Date.now();
     this.session?.leave(playerId);
     this.pickHost();
     await this.changed();
   }
-
-  // ---------------------------------------------------------------- the race
 
   tick() {
     const { session } = this;
@@ -220,16 +262,17 @@ export class RaceRoom extends DurableObject {
     this.send(ws, { t: 'race', ...this.session.info(playerId) });
   }
 
-  // ---------------------------------------------------------------- helpers
-
   player(id) {
     return this.room.players.find((p) => p.id === id);
   }
 
-  choose(player, { kart, flag, map }) {
+  choose(player, { kart, flag, map, custom }) {
     if (Object.hasOwn(KARTS, String(kart))) player.kart = kart;
-    if (typeof flag === 'string' && /^([a-z]{2,12}|custom:.{1,24})$/su.test(flag)) player.flag = flag;
+    if (typeof flag === 'string' && /^([a-z]{2,12}|custom:.{1,24})$/su.test(flag)) {
+      player.flag = flag.startsWith('custom:') ? `custom:${flag.slice(7).replace(BLOCKED_WORDS, '***')}` : flag;
+    }
     if (TRACKS.some((t) => t.id === map)) player.map = map;
+    if (custom && typeof custom === 'object') player.custom = sanitizeCustom(custom);
   }
 
   freeName(name) {
@@ -239,7 +282,6 @@ export class RaceRoom extends DurableObject {
     return free;
   }
 
-  /** The map with most votes. On a tie the host's pick wins if it is one of them. */
   votedMap() {
     const votes = {};
     for (const p of this.room.players) if (p.connected) votes[p.map] = (votes[p.map] ?? 0) + 1;
@@ -258,8 +300,14 @@ export class RaceRoom extends DurableObject {
   async changed() {
     this.room.lastActivity = Date.now();
     const message = {
-      t: 'lobby', code: this.room.code, host: this.room.hostId, bots: this.room.bots, racing: Boolean(this.session),
-      players: this.room.players.map(({ id, name, kart, flag, map, connected }) => ({ id, name, kart, flag, map, connected })),
+      t: 'lobby',
+      code: this.room.code,
+      host: this.room.hostId,
+      bots: this.room.bots,
+      weather: this.room.weather ?? 'auto',
+      fuel: this.room.fuel ?? true,
+      racing: Boolean(this.session),
+      players: this.room.players.map(({ id, name, kart, flag, map, ready, connected }) => ({ id, name, kart, flag, map, ready: Boolean(ready), connected })),
     };
     for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.playerId) this.send(ws, message);
     await this.save();
@@ -285,7 +333,6 @@ export class RaceRoom extends DurableObject {
     }
   }
 
-  /** An error the browser should not retry after. */
   fail(ws, code, text) {
     ws.serializeAttachment({ playerId: null });
     this.send(ws, { t: 'fatal', code, text });
@@ -298,5 +345,11 @@ export class RaceRoom extends DurableObject {
 }
 
 function cleanName(name) {
-  return String(name ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+  return String(name ?? '')
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
+    .replace(BLOCKED_WORDS, 'Racer')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, NAME_MAX)
+    .trim();
 }

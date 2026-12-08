@@ -1,9 +1,10 @@
 // Every map's layout. Points are [x, z, height], in racing order; the start line is at the
-// first. Fractions (boxRows, pads, open, tunnel) run from 0 to 1 around the lap.
-//   bank    how much the road leans into its bends
-//   open    stretches without walls, where karts can fall off
-//   tunnel  covered stretches
-//   humps   jumps: raised-cosine bumps at a fraction, in metres
+// first. Fractions (boxRows, pads, fuelPads, open, tunnel) run from 0 to 1 around the lap.
+//   bank     how much the road leans into its bends
+//   open     stretches without walls, where karts can fall off
+//   tunnel   covered stretches
+//   humps    jumps: raised-cosine bumps at a fraction, in metres
+//   fuelPads pit / refuel strips on the road
 
 export const TRACKS = [
   {
@@ -20,6 +21,7 @@ export const TRACKS = [
     ],
     humps: [{ s: 0.04, height: 2.8, length: 46 }],
     boxRows: [0.16, 0.36, 0.6, 0.91],
+    fuelPads: [{ s: 0.49, lateral: 0 }, { s: 0.985, lateral: 0 }],
     boostPads: [
       { s: 0.1, lateral: 0 }, { s: 0.24, lateral: -2 }, { s: 0.375, lateral: 2 }, { s: 0.47, lateral: 2.5 },
       { s: 0.57, lateral: -2 }, { s: 0.69, lateral: 0 }, { s: 0.83, lateral: -2.5 }, { s: 0.97, lateral: 2 },
@@ -41,6 +43,7 @@ export const TRACKS = [
     tunnel: [[0.63, 0.71]],
     humps: [{ s: 0.09, height: 2.5, length: 44 }, { s: 0.57, height: 2.6, length: 44 }],
     boxRows: [0.05, 0.3, 0.55, 0.87],
+    fuelPads: [{ s: 0.47, lateral: 0 }, { s: 0.985, lateral: 0 }],
     boostPads: [
       { s: 0.03, lateral: 0 }, { s: 0.12, lateral: 0 }, { s: 0.2, lateral: 2 }, { s: 0.27, lateral: -2 },
       { s: 0.4, lateral: 0 }, { s: 0.54, lateral: 0 }, { s: 0.64, lateral: 0 }, { s: 0.73, lateral: 2 },
@@ -62,6 +65,7 @@ export const TRACKS = [
     open: [[0.06, 0.13], [0.36, 0.5], [0.84, 0.9]],
     humps: [{ s: 0.04, height: 2.5, length: 44 }, { s: 0.45, height: 2.7, length: 46 }],
     boxRows: [0.15, 0.33, 0.56, 0.8],
+    fuelPads: [{ s: 0.42, lateral: 0 }, { s: 0.96, lateral: 0 }],
     boostPads: [
       { s: 0.012, lateral: 0 }, { s: 0.12, lateral: 0 }, { s: 0.24, lateral: -2 }, { s: 0.36, lateral: 0 },
       { s: 0.49, lateral: 0 }, { s: 0.63, lateral: 2 }, { s: 0.76, lateral: -2 }, { s: 0.885, lateral: 0 },
@@ -81,6 +85,7 @@ export const TRACKS = [
     ],
     humps: [{ s: 0.06, height: 2.6, length: 44 }, { s: 0.755, height: 2.4, length: 44 }, { s: 0.94, height: 2.6, length: 44 }],
     boxRows: [0.11, 0.32, 0.55, 0.8],
+    fuelPads: [{ s: 0.47, lateral: 0 }, { s: 0.975, lateral: 0 }],
     boostPads: [
       { s: 0.025, lateral: 0 }, { s: 0.14, lateral: 2 }, { s: 0.27, lateral: -2.5 }, { s: 0.4, lateral: 0 },
       { s: 0.53, lateral: 2 }, { s: 0.66, lateral: 0 }, { s: 0.86, lateral: -2 },
@@ -101,9 +106,75 @@ export const TRACKS = [
     ],
     humps: [{ s: 0.08, height: 2.2, length: 44 }, { s: 0.8, height: 2.2, length: 44 }],
     boxRows: [0.05, 0.31, 0.58, 0.85],
+    fuelPads: [{ s: 0.48, lateral: 0 }, { s: 0.98, lateral: 0 }],
     boostPads: [
       { s: 0.03, lateral: 0 }, { s: 0.22, lateral: 0 }, { s: 0.35, lateral: 2 },
       { s: 0.57, lateral: 0 }, { s: 0.76, lateral: -2 }, { s: 0.94, lateral: 0 },
+    ],
+  },
+  {
+    id: 'jungle',
+    name: 'Emerald Ruins',
+    blurb: 'Rainforest switchbacks, temple arches and river jumps',
+    roadHalf: 8.2,
+    wallHalf: 12.2,
+    scale: 1.25,
+    bank: 1.8,
+    points: [
+      [0, -35, 0], [0, 35, 0], [0, 95, 3], [28, 138, 8], [80, 146, 13], [122, 114, 15], [126, 62, 11],
+      [96, 18, 6], [104, -32, 3], [148, -68, 7], [164, -118, 12], [128, -162, 9], [68, -168, 3],
+      [22, -138, 0], [4, -90, 0],
+    ],
+    tunnel: [[0.42, 0.49]],
+    humps: [{ s: 0.08, height: 2.6, length: 44 }, { s: 0.67, height: 2.8, length: 46 }],
+    boxRows: [0.14, 0.35, 0.6, 0.88],
+    fuelPads: [{ s: 0.52, lateral: 0 }, { s: 0.975, lateral: 0 }],
+    boostPads: [
+      { s: 0.04, lateral: 0 }, { s: 0.18, lateral: -2 }, { s: 0.31, lateral: 2 }, { s: 0.44, lateral: 0 },
+      { s: 0.56, lateral: 0 }, { s: 0.72, lateral: -2 }, { s: 0.84, lateral: 2 }, { s: 0.95, lateral: 0 },
+    ],
+  },
+  {
+    id: 'magma',
+    name: 'Caldera Ridge',
+    blurb: 'Volcanic ridge with banked drops and open lava cliffs',
+    roadHalf: 8.2,
+    wallHalf: 11.2,
+    scale: 1.25,
+    bank: 3.2,
+    points: [
+      [0, -40, 8], [0, 35, 8], [0, 95, 11], [-32, 142, 18], [-90, 148, 25], [-140, 112, 27], [-145, 52, 22],
+      [-108, 4, 16], [-62, -32, 12], [-96, -82, 15], [-136, -130, 21], [-104, -182, 16], [-42, -188, 10],
+      [-6, -142, 8], [0, -90, 8],
+    ],
+    open: [[0.2, 0.28], [0.68, 0.76]],
+    humps: [{ s: 0.06, height: 2.7, length: 46 }, { s: 0.55, height: 2.9, length: 46 }],
+    boxRows: [0.12, 0.37, 0.62, 0.86],
+    fuelPads: [{ s: 0.48, lateral: 0 }, { s: 0.975, lateral: 0 }],
+    boostPads: [
+      { s: 0.02, lateral: 0 }, { s: 0.16, lateral: 2 }, { s: 0.31, lateral: 0 }, { s: 0.46, lateral: -2 },
+      { s: 0.6, lateral: 0 }, { s: 0.74, lateral: 2 }, { s: 0.9, lateral: 0 },
+    ],
+  },
+  {
+    id: 'harbor',
+    name: 'Sunset Harbor',
+    blurb: 'Fast coastal sweepers, boardwalks and golden-hour straights',
+    roadHalf: 8.8,
+    wallHalf: 12.6,
+    scale: 1.32,
+    bank: 2.0,
+    points: [
+      [0, -40, 2], [0, 40, 2], [0, 108, 4], [38, 156, 9], [102, 162, 12], [156, 126, 9], [174, 64, 5],
+      [148, 8, 2], [96, -16, 2], [58, -56, 4], [92, -110, 9], [72, -166, 11], [12, -184, 7],
+      [-32, -144, 3], [-8, -88, 2],
+    ],
+    humps: [{ s: 0.07, height: 2.4, length: 46 }, { s: 0.78, height: 2.6, length: 46 }],
+    boxRows: [0.14, 0.36, 0.59, 0.87],
+    fuelPads: [{ s: 0.47, lateral: 0 }, { s: 0.98, lateral: 0 }],
+    boostPads: [
+      { s: 0.03, lateral: 0 }, { s: 0.19, lateral: 0 }, { s: 0.32, lateral: -2.5 }, { s: 0.45, lateral: 2.5 },
+      { s: 0.54, lateral: 0 }, { s: 0.66, lateral: 0 }, { s: 0.78, lateral: 0 }, { s: 0.91, lateral: -2 },
     ],
   },
 ];
@@ -121,4 +192,5 @@ export const TEST_TRACK = {
   wallHalf: 11.5,
   boxRows: [],
   boostPads: [],
+  fuelPads: [{ s: 0.5, lateral: 0 }],
 };

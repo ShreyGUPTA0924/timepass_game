@@ -20,21 +20,24 @@
     </div>
     <div id="place"><b id="rank">1</b><sup id="rankSuffix">st</sup> <span id="rankOf"></span></div>
     <div id="itemBox"><div id="item"></div><div id="itemName"></div><div id="spareBox" title="Spare item: E or Tab to swap"><div id="spare"></div><div class="keyHint">E</div></div></div>
+    <div id="feed"></div>
     <canvas id="map"></canvas>
+    <div id="fuelGauge" hidden><span id="fuelLabel">⛽ <b id="fuelText">100%</b></span><div><i id="fuelBar"></i></div></div>
     <div class="speed"><b id="speed">0</b><span>km/h</span></div>
     <div id="notice" role="status"></div>
     <div id="netStatus" hidden>Reconnecting…</div>
     <div id="burnout" hidden><span id="burnoutText"></span><div><i id="burnoutBar"></i></div></div>
     <div id="warning" hidden>🚀 Rocket <b id="warningText"></b></div>
-    <div class="keys">Arrows / WASD drive · Space use item · E or Tab swap items · Q look back · Shift or X handbrake · R reset · M mute · Esc menu</div>
+    <div class="keys">WASD / Arrows drive · Shift/X drift &amp; burnout · F/C air trick · Space item · E swap · H horn · Q look back · R reset · Esc pause</div>
   </div>
+  <button id="pauseBtn" hidden aria-label="Pause and settings">⏸️</button>
   <button id="mute" hidden aria-label="Toggle sound">🔊</button>
 
   <div id="touch" hidden>
     <button id="reset" aria-label="Reset kart">↺</button>
     <div class="pad left"><button data-key="left" aria-label="Steer left">◀</button><button data-key="right" aria-label="Steer right">▶</button></div>
     <div class="pad right">
-      <div class="stack"><button data-key="handbrake" class="small" aria-label="Handbrake and burnout">BURN</button><button data-key="brake" aria-label="Brake">■</button></div>
+      <div class="stack"><button data-key="handbrake" class="small" aria-label="Drift, burnout and air trick">DRIFT</button><button data-key="brake" aria-label="Brake">■</button></div>
       <button id="itemTouch" class="big" data-key="use" aria-label="Use item"></button>
       <button id="spareTouch" data-key="swap" aria-label="Swap items"></button>
     </div>
@@ -42,22 +45,58 @@
 
   <aside id="tuning" hidden></aside>
 
+  <div id="pause" class="panel" hidden>
+    <h2>Paused</h2>
+    <div class="settingsBox">
+      <label>Master Volume <input type="range" id="volMaster" min="0" max="1" step="0.05"></label>
+      <label>Music Volume <input type="range" id="volMusic" min="0" max="1" step="0.05"></label>
+      <label>SFX Volume <input type="range" id="volSfx" min="0" max="1" step="0.05"></label>
+      <label>Engine Volume <input type="range" id="volEngine" min="0" max="1" step="0.05"></label>
+      <label>Camera Distance <input type="range" id="camDist" min="4.8" max="8.2" step="0.2"></label>
+      <label class="toggle"><input type="checkbox" id="optShadows"> Cast Shadows</label>
+      <label class="toggle"><input type="checkbox" id="optAutoAccel"> Touch Auto-Accelerate</label>
+    </div>
+    <div class="pick">
+      <button id="pauseResume" class="main">Resume</button>
+      <button id="pauseRestart" class="alt">Restart</button>
+      <button id="pauseQuit" class="alt">Leave Race</button>
+    </div>
+  </div>
+
   <div id="results" class="panel" hidden>
     <h2 id="resultTitle"></h2>
     <table>
-      <thead><tr><th></th><th>Driver</th><th>Kart</th><th>Time</th><th>Hits</th></tr></thead>
+      <thead><tr><th></th><th>Driver</th><th>Kart</th><th id="resultCol4">Time</th><th>Hits</th></tr></thead>
       <tbody id="resultRows"></tbody>
     </table>
     <p id="resultBest"></p>
+    <div class="emotes inRoom" hidden>
+      <button class="alt emoteBtn" data-emote="GG!">GG!</button>
+      <button class="alt emoteBtn" data-emote="Rematch!">Rematch!</button>
+      <button class="alt emoteBtn" data-emote="Close one!">Close one!</button>
+      <button class="alt emoteBtn" data-emote="Nice hit!">Nice hit!</button>
+    </div>
     <div class="pick"><button id="again" class="main">Race again</button><button id="menu" class="alt">Menu</button></div>
   </div>
 
   <div id="start">
     <header>
-      <div><h1>KartHero</h1><p id="startText">Loading…</p></div>
+      <div>
+        <h1>KartHero</h1>
+        <p id="startText">Loading…</p>
+      </div>
+      <div class="headerActions">
+        <button id="openSettings" class="alt smallBtn">⚙️ Settings</button>
+        <button id="openCredits" class="alt smallBtn">ℹ️ Credits</button>
+      </div>
       <aside id="lobby" class="inRoom" hidden>
         <div class="roomBar"><span>Room <b id="lobbyCode"></b></span><button id="copyLink" class="alt">Copy invite link</button></div>
         <ul id="players"></ul>
+        <div class="emotes">
+          <button class="alt emoteBtn" data-emote="GG!">GG!</button>
+          <button class="alt emoteBtn" data-emote="Watch out!">Watch out!</button>
+          <button class="alt emoteBtn" data-emote="Rematch!">Rematch!</button>
+        </div>
         <p id="lobbyNote" role="status"></p>
       </aside>
     </header>
@@ -67,7 +106,10 @@
         <div class="cards" id="tracks" role="group" aria-label="Map"></div>
       </section>
       <section>
-        <h3>Kart <span id="kartBlurb"></span></h3>
+        <div class="secHead">
+          <h3>Kart <span id="kartBlurb"></span></h3>
+          <button id="openCustom" class="alt smallBtn">🎨 Customize</button>
+        </div>
         <div class="cards" id="karts" role="group" aria-label="Kart"></div>
       </section>
       <section class="flagRow">
@@ -76,9 +118,20 @@
           <input id="flagText" maxlength="24" placeholder="Yours" aria-label="Your own letter, number or emoji for the flag" autocomplete="off" spellcheck="false">
         </div>
       </section>
+      <section class="envRow">
+        <div class="envGroup" role="group" aria-label="Weather">
+          <span class="label">Weather</span>
+          <div id="weathers" class="pillRow"></div>
+        </div>
+        <div class="envGroup">
+          <span class="label">Fuel</span>
+          <button id="fuelToggle" class="alt smallBtn" aria-pressed="true">⛽ On</button>
+        </div>
+      </section>
       <div class="pick solo" role="group" aria-label="Mode">
         <button class="alt" data-mode="easy" aria-pressed="false">Easy</button>
         <button class="alt" data-mode="smart" aria-pressed="true">Hard</button>
+        <button class="alt" data-mode="cup" aria-pressed="false">🏆 4-Race Cup</button>
         <button class="alt" data-mode="free" aria-pressed="false">Free drive</button>
         <button id="go" class="main">Drive</button>
         <button id="friends" class="alt friends">Play with friends</button>
@@ -88,12 +141,36 @@
         <button class="alt" data-bots="none" aria-pressed="false">None</button>
         <button class="alt" data-bots="easy" aria-pressed="false">Easy</button>
         <button class="alt" data-bots="smart" aria-pressed="false">Hard</button>
+        <button id="readyBtn" class="alt" aria-pressed="false">Ready</button>
         <button id="startRoom" class="main">Start race</button>
         <button id="leaveRoom" class="alt">Leave</button>
       </div>
-      <p class="help" hidden>Grab the floating supply pods and press <b>Space</b> to use what you get. You can carry two: <b>E</b> or <b>Tab</b> swaps them. Hold <b>Shift</b> or <b>X</b> and accelerate while standing for a burnout; let go to launch.</p>
-      <p class="help touchHelp" hidden>You accelerate automatically. Grab supply pods and tap the round button to use them; tap the small one above it to swap to your spare. Hold BURN for a burnout, then let go to launch.</p>
+      <p class="help" hidden>Drift corners with <b>Shift</b>/<b>X</b> to charge Blue → Orange → Ultra mini-turbos! Hit <b>F</b>/<b>C</b> on jumps for air tricks, draft behind rivals, and hit green <b>FUEL</b> pads/cans to stay topped up.</p>
+      <p class="help touchHelp" hidden>You accelerate automatically. Hold <b>DRIFT</b> in turns for mini-turbos, tap it in mid-air for tricks, and collect green Fuel cans/pads to refuel.</p>
     </div>
+  </div>
+
+  <div id="customPanel" class="panel" hidden>
+    <h2>Customize Kart</h2>
+    <div class="customGrid">
+      <div><h4>Body Paint</h4><div id="paintSwatches" class="swatchRow"></div></div>
+      <div><h4>Trim Accent</h4><div id="trimSwatches" class="swatchRow"></div></div>
+      <div><h4>Helmet Color</h4><div id="helmetSwatches" class="swatchRow"></div></div>
+      <div><h4>Wheel Style</h4><div id="wheelChoices" class="pillRow"></div></div>
+      <div><h4>Exhaust Flame</h4><div id="flameChoices" class="pillRow"></div></div>
+      <div><h4>Race Number</h4><input id="customNumber" maxlength="2" value="7"></div>
+    </div>
+    <div class="pick">
+      <button id="customReset" class="alt">Reset Default</button>
+      <button id="customDone" class="main">Done</button>
+    </div>
+  </div>
+
+  <div id="creditsPanel" class="panel" hidden>
+    <h2>Credits &amp; Controls</h2>
+    <p>3D Rendering powered by <b>Three.js</b> (MIT). Engine, skid &amp; impact recordings by <b>Kenney</b> &amp; <b>Landeplage</b> (CC0). Procedural synth soundtrack &amp; effects generated in Web Audio.</p>
+    <p><b>Controls:</b> WASD / Arrows to Drive · Shift / X to Drift &amp; Burnout · F / C in Air for Tricks · Space to Use Item · E / Tab to Swap · H for Horn · Q Look Back · R Reset · Esc Pause.</p>
+    <button id="creditsClose" class="main">Close</button>
   </div>
 
   <div id="join" class="panel" hidden>

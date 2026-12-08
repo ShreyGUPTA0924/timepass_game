@@ -1,4 +1,4 @@
-// Everything drawn over the 3D view: position, laps, item, minimap, messages and results.
+// Everything drawn over the 3D view: position, laps, fuel, item, drift/draft, minimap, feed, results.
 import { KARTS } from './shared/karts.js';
 import { BURNOUT, overheated } from './shared/kart.js';
 import { ITEMS, rocketWarning } from './shared/items.js';
@@ -7,7 +7,7 @@ import { standings } from './shared/race.js';
 const $ = (id) => document.getElementById(id);
 const set = (id, text) => {
   const el = $(id);
-  if (el.textContent !== String(text)) el.textContent = text;
+  if (el && el.textContent !== String(text)) el.textContent = text;
 };
 export const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
 
@@ -27,6 +27,11 @@ export const ICONS = {
   oil: svg('<path d="M32 6c9 13 16 21 16 31a16 16 0 0 1-32 0C16 27 23 19 32 6z" fill="#1b1628" stroke="#b48cff" stroke-width="3"/><path d="M24 38a8 8 0 0 0 7 9" stroke="#2fd0c0" stroke-width="4" fill="none" stroke-linecap="round"/>'),
   shield: svg('<path d="M32 5 54 13v17c0 14-9 24-22 29C19 54 10 44 10 30V13z" fill="#2f9bff" stroke="#e7f5ff" stroke-width="4"/><path d="M32 12v40c-9-4-15-12-15-22V18z" fill="#8fd0ff"/>'),
   pulse: svg('<g fill="none" stroke-width="5"><circle cx="32" cy="32" r="7" fill="#fff" stroke="#58e6ff"/><circle cx="32" cy="32" r="17" stroke="#58e6ff"/><circle cx="32" cy="32" r="27" stroke="#b48cff"/></g>'),
+  star: svg('<path d="M32 5l8.3 17.5 19.2 2.5-14 13.4 3.5 19.1L32 48.2 15 57.5l3.5-19.1-14-13.4 19.2-2.5z" fill="#ffe94d" stroke="#b96b00" stroke-width="3" stroke-linejoin="round"/>'),
+  freeze: svg('<g stroke="#aef0ff" stroke-width="4" stroke-linecap="round"><path d="M32 6v52M10 19l44 26M54 19L10 45"/><circle cx="32" cy="32" r="8" fill="#2fb8ff" stroke="#fff"/></g>'),
+  disc: svg('<circle cx="32" cy="32" r="24" fill="#1fb8ff" stroke="#ffc83d" stroke-width="6"/><circle cx="32" cy="32" r="9" fill="#fff"/>'),
+  fake: svg('<polygon points="32,6 54,19 54,45 32,58 10,45 10,19" fill="#ff4a3d" stroke="#ffc83d" stroke-width="3"/><text x="32" y="40" text-anchor="middle" fill="#fff" font-size="26" font-weight="900">!</text>'),
+  magnet: svg('<path d="M18 14v18a14 14 0 0 0 28 0V14" fill="none" stroke="#e8352e" stroke-width="10" stroke-linecap="round"/><path d="M18 14v8M46 14v8" stroke="#e3e7ed" stroke-width="10"/>'),
 };
 
 export function createHud() {
@@ -35,6 +40,7 @@ export function createHud() {
   let icon = '';
   let spareIcon = '';
   let map = null;
+  let feedItems = [];
 
   function showItem(key) {
     if (key === icon) return;
@@ -50,17 +56,37 @@ export function createHud() {
     $('spareTouch').innerHTML = ICONS[key] ?? '';
   }
 
+  function renderFeed() {
+    const now = performance.now();
+    feedItems = feedItems.filter((f) => now < f.until);
+    const el = $('feed');
+    if (!el) return;
+    el.replaceChildren(...feedItems.map((f) => {
+      const div = document.createElement('div');
+      div.textContent = f.text;
+      return div;
+    }));
+  }
+
   return {
     say(text, seconds = 1.6) {
       notice = { text, until: performance.now() + seconds * 1000 };
+    },
+    feed(text, seconds = 3.2) {
+      feedItems.push({ text, until: performance.now() + seconds * 1000 });
+      if (feedItems.length > 3) feedItems.shift();
+      renderFeed();
     },
     start(race) {
       map = createMinimap(race.track);
       const alone = race.racers.length === 1;
       $('place').hidden = alone;
       $('itemBox').hidden = $('itemTouch').hidden = $('spareTouch').hidden = race.boxes.length === 0;
+      $('fuelGauge').hidden = !race.fuelEnabled || race.track.straight;
       $('results').hidden = true;
       notice.until = 0;
+      feedItems = [];
+      renderFeed();
     },
     update(race, me, wrongWay, colors) {
       const { kart, laps } = me;
@@ -73,15 +99,31 @@ export function createHud() {
       set('rankSuffix', ordinal(me.rank).replace(/\d+/, ''));
       set('rankOf', `/ ${race.racers.length}`);
       set('speed', Math.round(Math.abs(kart.speed) * 3));
+
+      // Fuel gauge.
+      if (!$('fuelGauge').hidden) {
+        const fuel = Math.round(kart.fuel ?? 100);
+        $('fuelBar').style.width = `${fuel}%`;
+        $('fuelGauge').className = kart.refueling ? 'refuel' : fuel <= 15 ? 'low' : fuel <= 35 ? 'warn' : '';
+        set('fuelText', kart.refueling ? `REFUEL ${fuel}%` : fuel <= 0 ? 'EMPTY!' : `${fuel}%`);
+      }
+
+      // Burnout OR Drift mini-turbo meter.
       const charging = kart.burnout > 0;
-      $('burnout').hidden = !charging;
+      const drifting = !charging && kart.drifting !== 0;
+      $('burnout').hidden = !charging && !drifting;
       if (charging) {
         const ready = kart.burnout >= BURNOUT.ready;
         $('burnoutBar').style.width = `${Math.min(1, kart.burnout / BURNOUT.hot) * 100}%`;
         $('burnout').className = overheated(kart) ? 'hot' : ready ? 'ready' : '';
         set('burnoutText', overheated(kart) ? 'Too hot!' : ready ? 'Release to launch!' : 'Burnout');
+      } else if (drifting) {
+        const pct = Math.min(1, (kart.driftTime ?? 0) / 2.2) * 100;
+        $('burnoutBar').style.width = `${pct}%`;
+        $('burnout').className = `drift${kart.driftTier ?? 0}`;
+        set('burnoutText', ['Drifting', 'Mini-Turbo!', 'Super Turbo!', 'ULTRA TURBO!'][kart.driftTier ?? 0]);
       }
-      // A roll fills the hand if it's empty, otherwise the spare slot.
+
       const rolled = me.rolling > 0 ? names[Math.floor(performance.now() / 80) % names.length] : null;
       showItem(rolled && !me.item ? rolled : (me.item ?? ''));
       showSpare(rolled && me.item ? rolled : (me.spare ?? ''));
@@ -93,20 +135,27 @@ export function createHud() {
 
       const rocket = rocketWarning(race, me);
       $('warning').hidden = rocket === null || me.finished;
-      if (rocket !== null) set('warningText', `${Math.round(rocket)} m`);
+      if (rocket !== null) {
+        const threat = race.objects.find((o) => o.kind === 'rocket' && o.target === me.id);
+        const dir = threat ? (threat.lateral - kart.road.lateral < -1.5 ? '◀ ' : threat.lateral - kart.road.lateral > 1.5 ? ' ▶' : ' ▲') : '';
+        set('warningText', `${Math.round(rocket)} m${dir}`);
+      }
 
       const now = performance.now();
-      set('notice', wrongWay ? 'Wrong way!' : now < notice.until ? notice.text : '');
+      set('notice', wrongWay ? 'Wrong way!' : kart.frozen > 0 ? 'FROZEN!' : now < notice.until ? notice.text : '');
+      renderFeed();
       map?.draw(race, me, colors);
       return rocket;
     },
-    /** online: others may still be racing. over: these are the final results. */
-    results(race, me, { online = false, over = !online } = {}) {
-      const order = standings(race);
+    results(race, me, { online = false, over = !online, cupStandings = null, cupProgress = null } = {}) {
+      const order = cupStandings ?? standings(race);
       const rows = order.map((r) => {
         const row = document.createElement('tr');
-        if (r === me) row.className = 'me';
-        for (const value of [ordinal(r.rank), r.name, KARTS[r.type].name, r.finished ? formatTime(r.time) : online && over ? 'Not finished' : 'Racing…', r.hitsLanded]) {
+        if (r === me || r.isMe) row.className = 'me';
+        const vals = cupStandings
+          ? [ordinal(r.rank), r.name, KARTS[r.type].name, `${r.points} pts`, r.hits]
+          : [ordinal(r.rank), r.name, KARTS[r.type].name, r.finished ? formatTime(r.time) : online && over ? 'Not finished' : 'Racing…', r.hitsLanded];
+        for (const value of vals) {
           const cell = document.createElement('td');
           cell.textContent = value;
           row.append(cell);
@@ -114,15 +163,17 @@ export function createHud() {
         return row;
       });
       $('resultRows').replaceChildren(...rows);
-      set('resultTitle', !me.finished ? 'Race over' : me.rank === 1 ? 'You won!' : `You finished ${ordinal(me.rank)}`);
+      if (cupStandings) {
+        set('resultTitle', cupProgress ? `Cup Race ${cupProgress}` : (order[0].isMe ? '🏆 Cup Champion!' : `Cup Finished ${ordinal(order.find((r) => r.isMe)?.rank ?? 1)}`));
+      } else {
+        set('resultTitle', !me.finished ? 'Race over' : me.rank === 1 ? 'You won!' : `You finished ${ordinal(me.rank)}`);
+      }
       set('resultBest', me.laps.best === null ? '' : `Your best lap: ${formatTime(me.laps.best)}`);
-      // No autofocus: a held item key must not press a button.
       $('results').hidden = false;
     },
   };
 }
 
-/** A map's outline for its card in the menu. */
 export function drawThumb(canvas, track, color) {
   const size = 92;
   const ratio = Math.min(2, devicePixelRatio || 1);
@@ -154,7 +205,6 @@ function createMinimap(track) {
   const zs = track.samples.map((s) => s.z);
   const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const k = (size - 24) / Math.max(x1 - x0, z1 - z0);
-  // +z is up, and +x is left, which is how the track looks when driving +z.
   const at = (x, z) => [size / 2 - (x - (x0 + x1) / 2) * k, size / 2 - (z - (z0 + z1) / 2) * k];
 
   const base = document.createElement('canvas');
@@ -193,7 +243,8 @@ function createMinimap(track) {
       c.clearRect(0, 0, canvas.width, canvas.height);
       c.drawImage(base, 0, 0);
       c.scale(ratio, ratio);
-      for (const o of race.objects) if (o.kind === 'rocket') dot(o.x, o.z, 2.5, '#ff2a1f', '#fff');
+      for (const p of track.fuelPads ?? []) dot(p.x, p.z, 3, '#22c55e', '#fff');
+      for (const o of race.objects) if (o.kind === 'rocket' || o.kind === 'freeze') dot(o.x, o.z, 2.5, o.kind === 'freeze' ? '#58e6ff' : '#ff2a1f', '#fff');
       for (const r of race.racers) if (r !== me) dot(r.kart.x, r.kart.z, 4.5, colors[r.id], '#16324a');
       dot(me.kart.x, me.kart.z, 6.5, colors[me.id], '#fff');
     },

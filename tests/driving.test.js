@@ -5,6 +5,7 @@ import { BURNOUT, STEP, TUNING, createKart, overheated, stepKart, resetKart } fr
 import { TEST_TRACK, TRACKS } from '../public/js/shared/tracks.js';
 import { KARTS, applyKart, statBars } from '../public/js/shared/karts.js';
 import { createLaps, stepLaps } from '../public/js/shared/laps.js';
+import { WEATHERS, weatherWind } from '../public/js/shared/weather.js';
 
 const tracks = TRACKS.map(buildTrack);
 const track = buildTrack({ ...TRACKS[0], bank: 0, humps: [], points: TRACKS[0].points.map(([x, z]) => [x, z, 0]) }); // a flat one, for plain physics
@@ -358,4 +359,42 @@ test('reversing over the line does not count laps', () => {
   for (let d = 1; d < 600; d += 5) stepLaps(laps, d, L, 0.1);
   stepLaps(laps, 1, L, 0.1);
   assert.equal(laps.lap, 2);
+});
+
+test('drifting at speed charges mini-turbo tiers and pays a boost on release', () => {
+  const open = { ...track, pads: [], fuelPads: [], wallHalf: 1e6, roadHalf: 1e6 };
+  const k = createKart(open, 0);
+  run(k, { ...idle, throttle: 1 }, 2, open);
+  run(k, { throttle: 1, brake: 0, steer: 0.8, handbrake: true }, 1.6, open);
+  assert.ok(k.drifting === 1 && k.driftTier >= 2, `driftTier ${k.driftTier}`);
+  assert.equal(k.boost, 0);
+  stepKart(k, { throttle: 1, brake: 0, steer: 0, handbrake: false }, open);
+  assert.ok(k.driftBoost >= 2 && k.boost > 0.8, `boost ${k.boost}`);
+});
+
+test('fuel burns while driving, triggers limp mode when empty, and refills on fuel pads', () => {
+  const k = createKart(track, 0);
+  assert.equal(k.fuel, 100);
+  run(k, { ...idle, throttle: 1 }, 10);
+  assert.ok(k.fuel < 90 && k.fuel > 70, `fuel ${k.fuel}`);
+  k.fuel = 0;
+  run(k, { ...idle, throttle: 1 }, 3);
+  assert.ok(k.speed <= TUNING.maxSpeed * TUNING.limpFactor + 1, `limp speed ${k.speed}`);
+  const fpad = track.fuelPads[0];
+  const onPad = createKart(track, fpad.s * track.length, fpad.lateral);
+  onPad.fuel = 20;
+  run(onPad, idle, 0.5);
+  assert.ok(onPad.fuel > 40 && onPad.refueling, `refueled ${onPad.fuel}`);
+});
+
+test('weather affects traction and crosswind pushes lighter karts more', () => {
+  const clearTuning = Object.create(TUNING);
+  const snowTuning = Object.create(TUNING);
+  applyKart(clearTuning, 'comet', 1, WEATHERS.clear);
+  applyKart(snowTuning, 'comet', 1, WEATHERS.snow);
+  assert.ok(snowTuning.grip < clearTuning.grip * 0.75);
+  assert.ok(snowTuning.driftCharge > clearTuning.driftCharge);
+  const wLight = weatherWind(WEATHERS.gale, 1.5, { tx: 0, tz: 1 }, KARTS.zipper.weight);
+  const wHeavy = weatherWind(WEATHERS.gale, 1.5, { tx: 0, tz: 1 }, KARTS.rhino.weight);
+  assert.ok(Math.abs(wLight.crosswind) > Math.abs(wHeavy.crosswind) * 2);
 });

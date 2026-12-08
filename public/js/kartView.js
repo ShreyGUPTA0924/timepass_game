@@ -1,16 +1,18 @@
-// Draws a kart from the physics state, plus sparks, smoke, skid marks and wind streaks.
+// Draws a kart from physics state: suspension, tricks, drift sparks, custom flames, rain spray & fuel sparkles.
 import * as THREE from 'three';
 import { overheated, rise } from './shared/kart.js';
+import { FLAME_STYLES } from './shared/karts.js';
 import { createFlag } from './flags.js';
 
 const flameMaterial = (color, opacity) =>
   new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
 
-/** flag: see flags.js. color: the cloth behind a custom flag. */
+const DRIFT_SPARK_COLORS = ['#fff', '#38c8ff', '#ff9d1e', '#d64dff'];
+
 export function createKartView(model, flag, color) {
-  const root = new THREE.Group(); // position, heading and the slope of the road
+  const root = new THREE.Group();
   root.rotation.order = 'YXZ';
-  const tilt = new THREE.Group(); // lean, squat and spin
+  const tilt = new THREE.Group();
   tilt.add(model);
   root.add(tilt);
   const wheels = ['back-left', 'back-right', 'front-left', 'front-right'].map((n) => model.getObjectByName(`wheel-${n}`));
@@ -19,11 +21,12 @@ export function createKartView(model, flag, color) {
   const head = model.getObjectByName('head');
   const steering = model.getObjectByName('steering');
 
+  const style = FLAME_STYLES[model.userData.flame] ?? FLAME_STYLES.fire;
   const flames = model.userData.exhausts.map((at) => {
     const flame = new THREE.Group();
     flame.position.set(...at);
-    for (const [r, l, color, opacity] of [[0.2, 1.7, '#ff6a10', 0.75], [0.11, 1.0, '#ffe9a0', 0.95]]) {
-      flame.add(new THREE.Mesh(new THREE.ConeGeometry(r, l, 14, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -l / 2), flameMaterial(color, opacity)));
+    for (const [r, l, hex, opacity] of [[0.2, 1.7, style.outer, 0.78], [0.11, 1.0, style.inner, 0.95]]) {
+      flame.add(new THREE.Mesh(new THREE.ConeGeometry(r, l, 14, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -l / 2), flameMaterial(hex, opacity)));
     }
     tilt.add(flame);
     return flame;
@@ -35,7 +38,7 @@ export function createKartView(model, flag, color) {
 
   let slide = 0;
   let spin = 0;
-  let wheelspin = 0; // extra turning of the back wheels
+  let wheelspin = 0;
   let lastSpeed = 0;
   let squat = 0;
   let roll = 0;
@@ -48,25 +51,27 @@ export function createKartView(model, flag, color) {
     update(kart, x, y, z, yaw, dt) {
       clock += dt;
       banner.update(kart, dt);
-      root.position.set(x, y + 0.05, z);
+      root.position.set(x, y + 0.05 + (kart.susp ?? 0) * 0.45, z);
       const ease = 1 - Math.exp(-10 * dt);
       const fx = Math.sin(yaw);
       const fz = Math.cos(yaw);
-      // On the ground follow the slope; in the air tip towards where it's going.
       const climb = kart.air ? Math.max(-0.5, Math.min(0.35, kart.vy / Math.max(12, Math.abs(kart.speed)))) : rise(kart.road, fx, fz);
       const across = kart.air ? 0 : rise(kart.road, -fz, fx);
       pitch += (-Math.atan(climb) - pitch) * (1 - Math.exp(-(kart.air ? 4 : 16) * dt));
       lean += (-Math.atan(across) - lean) * (1 - Math.exp(-12 * dt));
       root.rotation.set(pitch, yaw, lean);
-      slide += (-kart.steer * 0.09 * Math.min(1, Math.abs(kart.speed) / 20) - slide) * ease;
+
+      const driftSlip = kart.drifting ? -kart.drifting * 0.28 : 0;
+      slide += (-kart.steer * 0.09 * Math.min(1, Math.abs(kart.speed) / 20) + driftSlip - slide) * ease;
       const accel = dt > 0 ? (kart.speed - lastSpeed) / dt : 0;
       lastSpeed = kart.speed;
-      const sink = kart.burning ? -0.05 : 0; // the back digs in
+      const sink = kart.burning ? -0.05 : 0;
       squat += (sink + Math.max(-0.08, Math.min(0.08, -accel * 0.002)) - squat) * ease;
       roll += (kart.yawRate * Math.abs(kart.speed) * -0.0016 - roll) * ease;
-      // Spinning out: two full turns, easing to a stop.
       const spinning = kart.fall > 0 ? kart.fall * 3 : kart.spin > 0 ? (kart.spin / kart.spinTotal) ** 2 * Math.PI * 4 : 0;
-      tilt.rotation.set(squat, slide + spinning, roll);
+      const trickFlip = kart.tricking > 0 ? (1 - kart.tricking / 0.52) * Math.PI * 2 : 0;
+      tilt.rotation.set(squat - trickFlip, slide + spinning, roll);
+
       const speed = Math.abs(kart.speed);
       const buzz = kart.burning ? 0.035 : kart.air ? 0 : kart.offroad ? Math.min(1, speed / 10) * 0.08 : Math.min(1, speed / 40) * 0.008;
       tilt.position.y = Math.random() * buzz;
@@ -81,16 +86,18 @@ export function createKartView(model, flag, color) {
         driver.rotation.z = kart.steer * 0.12 + Math.sin(clock * 31) * 0.004;
         head.rotation.set(Math.sin(clock * 27) * 0.012, -kart.steer * 0.4 - slide * 0.5, kart.steer * 0.1);
       }
+      const flamesOn = kart.boost > 0 || kart.star > 0;
       for (const f of flames) {
-        f.visible = kart.boost > 0;
-        const size = Math.min(1, 0.5 + kart.boost);
+        f.visible = flamesOn;
+        if (!flamesOn) continue;
+        const size = Math.min(1.2, 0.55 + Math.max(kart.boost, kart.star > 0 ? 0.9 : 0));
         f.scale.set(size, size, size * (0.75 + Math.random() * 0.5));
+        if (kart.star > 0) f.children[0].material.color.setHSL((clock * 2.5) % 1, 1, 0.55);
       }
     },
   };
 }
 
-/** A rival's name, floating above the kart. */
 export function nameTag(name, color) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -114,14 +121,12 @@ export function nameTag(name, color) {
   return sprite;
 }
 
-/** What particles need to remember about each kart. */
 export const createTrail = () => ({ carry: 0, lastSkid: null });
 
-const SPARKS = 420;
-const PUFFS = 520;
+const SPARKS = 460;
+const PUFFS = 560;
 const SKIDS = 700;
 
-/** Shared pools, each drawn in a single call. */
 export function createParticles(scene, camera) {
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -131,6 +136,7 @@ export function createParticles(scene, camera) {
   const Z = new THREE.Vector3(0, 0, 1);
   const euler = new THREE.Euler();
   let dust = '#b99b62';
+  let raining = false;
   const color = new THREE.Color();
 
   function pool(geometry, material, count) {
@@ -187,7 +193,7 @@ export function createParticles(scene, camera) {
     wheels.forEach((w, k) => {
       const a = lastSkid[k];
       const len = Math.hypot(w.x - a.x, w.z - a.z);
-      if (len > 6) return; // reset or teleport
+      if (len > 6) return;
       const i = skids.emit({ life: 0 }, '#fff');
       q.setFromEuler(euler.set(-Math.atan2(w.y - a.y, len), Math.atan2(w.x - a.x, w.z - a.z), 0, 'YXZ'));
       skids.mesh.setMatrixAt(i, m.compose(pos.set((w.x + a.x) / 2, (w.y + a.y) / 2 + 0.06, (w.z + a.z) / 2), q, scale.set(0.3, 1, len + 0.06)));
@@ -197,8 +203,11 @@ export function createParticles(scene, camera) {
   }
 
   return {
-    setDust(color) {
-      dust = color;
+    setDust(colorHex) {
+      dust = colorHex;
+    },
+    setRain(active) {
+      raining = Boolean(active);
     },
     emitFor(kart, x, y, z, yaw, dt, trail) {
       const wheels = [-0.75, 0.75].map((side) => ({
@@ -212,9 +221,7 @@ export function createParticles(scene, camera) {
       for (; trail.carry >= 1; trail.carry--) {
         for (const w of wheels) {
           if (kart.burning || kart.launch > 0) {
-            // Thick smoke pouring off the back tyres; dark once they overheat.
             const shade = kart.offroad ? dust : overheated(kart) ? '#5c5a58' : '#f4f4f0';
-            // Out to the sides more than back, so it frames the kart instead of hiding it.
             const side = w === wheels[0] ? -1 : 1;
             const out = side * (2.5 + Math.random() * 3);
             const back = 0.4 + Math.random() * 1.6;
@@ -224,12 +231,21 @@ export function createParticles(scene, camera) {
                 0.8 + Math.random() * 0.8, 0.6 + Math.random() * 0.35, shade);
             }
             if (overheated(kart) && Math.random() < 0.35) spark(w.x, w.y + 0.2, w.z, jitter(5), 2 + Math.random() * 3, jitter(5), 0.07, 0.35, '#ff8a2a');
+          } else if (kart.drifting && kart.driftTier > 0) {
+            const sparkHex = DRIFT_SPARK_COLORS[kart.driftTier] ?? '#38c8ff';
+            if (Math.random() < 0.55) spark(w.x, w.y + 0.12, w.z, jitter(6), 1.5 + Math.random() * 3, jitter(6), 0.085, 0.26, sparkHex);
+            if (Math.random() < 0.25) puff(w.x, w.y, w.z, jitter(2), jitter(2), 0.7, 0.45, '#eaeae5');
           } else if ((kart.skidding || kart.spin > 0) && Math.random() < 0.4) {
             puff(w.x, w.y, w.z, jitter(2), jitter(2), 0.8, 0.5, '#e9e9e4');
           }
           if (kart.offroad && speed > 4) {
             if (Math.random() < 0.6) puff(w.x, w.y, w.z, jitter(3), jitter(3), 1 + Math.random() * 0.7, 0.6, dust);
             if (Math.random() < 0.4) spark(w.x, w.y + 0.15, w.z, jitter(4), 2 + Math.random() * 3, jitter(4), 0.06, 0.4, dust);
+          } else if (raining && !kart.air && speed > 10 && Math.random() < 0.35) {
+            spark(w.x, w.y + 0.1, w.z, jitter(4), 1.5 + Math.random() * 2.5, jitter(4), 0.055, 0.28, '#bce4ff');
+          }
+          if (kart.refueling && Math.random() < 0.4) {
+            spark(w.x, w.y + 0.5, w.z, jitter(3), 3 + Math.random() * 3, jitter(3), 0.075, 0.35, '#3dff8f');
           }
         }
       }
@@ -237,8 +253,8 @@ export function createParticles(scene, camera) {
     burst(x, y, z, hex, count) {
       for (let i = 0; i < count; i++) spark(x, y + 0.6, z, jitter(18), 1 + Math.random() * 7, jitter(18), 0.1, 0.45, hex);
     },
-    smoke(x, y, z) {
-      puff(x, y, z, jitter(1), jitter(1), 0.8, 0.6, '#f1f1ee');
+    smoke(x, y, z, hex = '#f1f1ee') {
+      puff(x, y, z, jitter(1), jitter(1), 0.8, 0.6, hex);
     },
     update(dt) {
       sparks.items.forEach((p, i) => {
@@ -284,7 +300,6 @@ function softDot() {
 
 const STREAKS = 70;
 
-/** Wind streaks rushing past the camera at high speed. */
 export function createWind(scene) {
   const material = new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, STREAKS);
@@ -304,7 +319,7 @@ export function createWind(scene) {
   const scale = new THREE.Vector3();
   return {
     update(kart, x, y, z, yaw, dt) {
-      const boost = kart.boost > 0 ? 1 : 0;
+      const boost = kart.boost > 0 || kart.star > 0 ? 1 : kart.drafting ? 0.7 : 0;
       const want = Math.max(0, Math.min(1, (kart.speed - 30) / 16)) * 0.1 + boost * 0.3;
       material.opacity += (want - material.opacity) * (1 - Math.exp(-6 * dt));
       mesh.visible = material.opacity > 0.01;

@@ -1,5 +1,4 @@
-// Keyboard, gamepad and touch, merged into one { throttle, brake, steer, handbrake, back } input,
-// plus one-off presses of the item buttons (use, swap).
+// Keyboard, gamepad and touch controls merged into { throttle, brake, steer, handbrake, back, trick }.
 const KEYS = {
   ArrowUp: 'up', KeyW: 'up',
   ArrowDown: 'brake', KeyS: 'brake',
@@ -7,20 +6,22 @@ const KEYS = {
   ArrowRight: 'right', KeyD: 'right',
   Space: 'use',
   ShiftLeft: 'handbrake', ShiftRight: 'handbrake', KeyX: 'handbrake',
+  KeyF: 'trick', KeyC: 'trick',
   KeyQ: 'back',
   KeyE: 'swap', Tab: 'swap',
 };
 
 export const isTouch = matchMedia('(pointer: coarse)').matches;
 
-/** onKey is called with the code of any other key pressed (reset, tuning). */
 export function createInput(onKey) {
-  const held = new Set(); // physical sources, so two keys for one action don't clash
-  const actions = { up: 0, brake: 0, left: 0, right: 0, use: 0, handbrake: 0, back: 0, swap: 0 };
-  let useWaiting = false; // one press of the item button
+  const held = new Set();
+  const actions = { up: 0, brake: 0, left: 0, right: 0, use: 0, handbrake: 0, back: 0, swap: 0, trick: 0 };
+  let useWaiting = false;
   let padUse = false;
-  let swapWaiting = false; // one press of the swap button
+  let swapWaiting = false;
   let padSwap = false;
+  let touchAutoAccel = true;
+
   const set = (source, action, down) => {
     if (down === held.has(source)) return;
     if (down) held.add(source);
@@ -36,7 +37,10 @@ export function createInput(onKey) {
   };
 
   addEventListener('keydown', (e) => {
-    if (e.target.closest?.('#tuning, .panel, #start, #join')) return;
+    if (e.target.closest?.('#tuning, .panel, #start, #join')) {
+      if (e.code === 'Escape') onKey(e.code);
+      return;
+    }
     const action = KEYS[e.code];
     if (action) {
       e.preventDefault();
@@ -62,7 +66,9 @@ export function createInput(onKey) {
   }
 
   return {
-    /** True once per press of the item button. */
+    setTouchAutoAccel(v) {
+      touchAutoAccel = Boolean(v);
+    },
     takeUse() {
       const use = useWaiting;
       useWaiting = false;
@@ -71,7 +77,6 @@ export function createInput(onKey) {
     holdUse() {
       useWaiting = true;
     },
-    /** True once per press of the swap button. */
     takeSwap() {
       const swap = swapWaiting;
       swapWaiting = false;
@@ -81,11 +86,13 @@ export function createInput(onKey) {
       swapWaiting = true;
     },
     read() {
+      const auto = isTouch && touchAutoAccel && !actions.brake;
       const input = {
-        throttle: actions.up || (isTouch && !actions.brake) ? 1 : 0,
+        throttle: actions.up || auto ? 1 : 0,
         brake: actions.brake ? 1 : 0,
         steer: (actions.right ? 1 : 0) - (actions.left ? 1 : 0),
         handbrake: actions.handbrake > 0,
+        trick: actions.trick > 0,
         back: actions.back > 0,
       };
       const pad = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
@@ -95,11 +102,12 @@ export function createInput(onKey) {
         input.throttle = Math.max(input.throttle, pad.buttons[7].value, pad.buttons[0].value);
         input.brake = Math.max(input.brake, pad.buttons[6].value, pad.buttons[1].value);
         input.handbrake ||= pad.buttons[4].pressed;
-        input.back ||= pad.buttons[3].pressed;
+        input.trick ||= pad.buttons[3].pressed;
+        input.back ||= pad.buttons[10]?.pressed || pad.buttons[11]?.pressed;
         const using = pad.buttons[2].pressed || pad.buttons[5].pressed;
         if (using && !padUse) useWaiting = true;
         padUse = using;
-        const swapping = pad.buttons[12]?.pressed || pad.buttons[13]?.pressed; // d-pad up or down
+        const swapping = pad.buttons[12]?.pressed || pad.buttons[13]?.pressed;
         if (swapping && !padSwap) swapWaiting = true;
         padSwap = swapping;
       }

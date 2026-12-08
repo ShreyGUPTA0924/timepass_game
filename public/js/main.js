@@ -1,11 +1,12 @@
-// Sets up the scene and runs the game loop: fixed-rate race logic, smooth drawing in between.
+// Sets up the 3D scene, customization, weather, cup mode, pause/settings, and game loop.
 import * as THREE from 'three';
 import { buildTrack, poseAt, safeSpeed } from './shared/track.js';
 import { TEST_TRACK, TRACKS } from './shared/tracks.js';
 import { STEP, TUNING, overheated, resetKart, rise } from './shared/kart.js';
-import { KARTS, statBars } from './shared/karts.js';
+import { DEFAULT_CUSTOM, FLAME_STYLES, KARTS, PAINT_PALETTE, WHEEL_STYLES, sanitizeCustom, statBars } from './shared/karts.js';
 import { PULSE_RADIUS } from './shared/items.js';
-import { createRace, stepRace } from './shared/race.js';
+import { WEATHERS, WEATHER_CHOICES, resolveWeather } from './shared/weather.js';
+import { createRace, standings, stepRace } from './shared/race.js';
 import { createInput, isTouch } from './input.js';
 import { THEMES } from './themes.js';
 import { buildWorld, disposeWorld } from './world.js';
@@ -20,21 +21,26 @@ import { createRoom, joinRoom } from './online.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const buzz = (ms) => {
+  if (isTouch && !calm) navigator.vibrate?.(ms);
+};
 
 const RIVALS = [
   { name: 'Pip', type: 'zipper', paint: '#1f8a5b', trim: '#f4f1e8', suit: '#22303c', number: '3', flag: 'turtle' },
-  { name: 'Juno', type: 'comet', paint: '#8a4fd8', trim: '#58e6ff', suit: '#f4f1e8', number: '8', flag: 'cat' },
+  { name: 'Juno', type: 'viper', paint: '#8a4fd8', trim: '#58e6ff', suit: '#f4f1e8', number: '8', flag: 'cat' },
   { name: 'Brick', type: 'rhino', paint: '#f08a1d', trim: '#22303c', suit: '#7a3b12', number: '21', flag: 'polarbear' },
   { name: 'Wren', type: 'javelin', paint: '#1f7fd1', trim: '#ffc83d', suit: '#f4f1e8', number: '5', flag: 'dolphin' },
-  { name: 'Dash', type: 'zipper', paint: '#f25fa5', trim: '#f4f1e8', suit: '#3a2a6b', number: '12', flag: 'ghost' },
+  { name: 'Dash', type: 'apex', paint: '#f25fa5', trim: '#f4f1e8', suit: '#3a2a6b', number: '12', flag: 'ghost' },
 ];
 const PLAYER = {
   comet: { paint: '#e8352e', trim: '#ffc83d', suit: '#2456c9', number: '7' },
   zipper: { paint: '#9ad11f', trim: '#2b2f3a', suit: '#2b2f3a', number: '7' },
   javelin: { paint: '#f4f1e8', trim: '#e8352e', suit: '#16324a', number: '7' },
   rhino: { paint: '#c9972b', trim: '#22303c', suit: '#4a5a2a', number: '7' },
+  viper: { paint: '#22e6ff', trim: '#16324a', suit: '#16324a', number: '7' },
+  baja: { paint: '#ff7a1f', trim: '#f4f1e8', suit: '#3a2a16', number: '7' },
+  apex: { paint: '#e8352e', trim: '#ffffff', suit: '#16324a', number: '7' },
 };
-// Online, every place on the grid has its own colours.
 const SEATS = [
   { paint: '#e8352e', trim: '#ffc83d', suit: '#2456c9', number: '1' },
   { paint: '#2f9bff', trim: '#f4f1e8', suit: '#16324a', number: '2' },
@@ -44,7 +50,9 @@ const SEATS = [
   { paint: '#f25fa5', trim: '#f4f1e8', suit: '#3a2a6b', number: '6' },
 ];
 const STORE = 'karthero-choice';
-const BOOST = { nitro: 1.5, triple: 1.15 }; // as in shared/items.js
+const SETTINGS_STORE = 'karthero-settings';
+const BOOST = { nitro: 1.5, triple: 1.15 };
+const CUP_POINTS = [15, 12, 10, 8, 6, 4];
 
 start().catch((err) => {
   console.error(err);
@@ -55,7 +63,6 @@ async function start() {
   const maps = [...TRACKS, TEST_TRACK];
   const tracks = Object.fromEntries(maps.map((def) => [def.id, buildTrack(def)]));
 
-  // ------------------------------------------------------------ scene
   const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
   let sharpness = Math.min(devicePixelRatio, isTouch ? 1.5 : 2);
   renderer.setPixelRatio(sharpness);
@@ -73,35 +80,48 @@ async function start() {
   sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
 
-  // ------------------------------------------------------------ the map
   let track;
   let theme;
   let world;
   let sky;
   let reflections;
+  let activeWeather = resolveWeather('auto', 'meadow');
+  let baseSunIntensity = 2.5;
+  let baseHemiIntensity = 1.5;
+  let lastLightning = 0;
   const lightFrom = new THREE.Vector3();
-  function loadTrack(id) {
-    if (track?.id === id) return;
+
+  function loadTrack(id, weatherChoice = weatherPick) {
+    const resolved = resolveWeather(weatherChoice, id);
+    if (track?.id === id && activeWeather.id === resolved.id) return;
     if (world) {
       scene.remove(world);
       disposeWorld(world);
     }
     track = tracks[id];
     theme = THEMES[id];
-    world = buildWorld(track, theme, { light: isTouch });
+    activeWeather = resolved;
+    world = buildWorld(track, theme, { light: isTouch, weather: resolved });
     scene.add(world);
     sky = world.getObjectByName('sky');
-    scene.fog.color.set(theme.fog[0]);
-    scene.fog.near = theme.fog[1];
-    scene.fog.far = theme.fog[2];
+
+    const fogNear = theme.fog[1] * (resolved.fogScale ?? 1);
+    const fogFar = theme.fog[2] * (resolved.fogScale ?? 1);
+    scene.fog.color.set(resolved.storm ? '#4a5568' : resolved.snow > 1 ? '#d8e4f0' : theme.fog[0]);
+    scene.fog.near = fogNear;
+    scene.fog.far = fogFar;
+
+    baseHemiIntensity = theme.hemi[2] * (resolved.storm ? 0.65 : resolved.rain > 0 ? 0.85 : 1);
+    baseSunIntensity = theme.light[1] * (resolved.storm ? 0.55 : resolved.rain > 0 ? 0.72 : 1);
     hemi.color.set(theme.hemi[0]);
     hemi.groundColor.set(theme.hemi[1]);
-    hemi.intensity = theme.hemi[2];
+    hemi.intensity = baseHemiIntensity;
     sun.color.set(theme.light[0]);
-    sun.intensity = theme.light[1];
+    sun.intensity = baseSunIntensity;
     lightFrom.set(...theme.lightFrom);
     particles.setDust(theme.dust);
-    // The sky is what shiny paint and chrome reflect.
+    particles.setRain(resolved.rain > 0);
+
     const skyScene = new THREE.Scene();
     const dome = sky.clone();
     dome.position.set(0, 0, 0);
@@ -133,37 +153,79 @@ async function start() {
   const sound = createSound();
   const hud = createHud();
   const tuning = createTuning($('tuning'));
-  const myViews = {}; // the player's karts, built when first picked
+
+  const myViews = {};
   const rivalViews = RIVALS.map((r) => {
     const view = createKartView(buildKartModel(r), r.flag, r.paint);
     view.root.add(nameTag(r.name, r.paint));
     return view;
   });
 
-  // ------------------------------------------------------------ the race
   let race;
   let me;
-  let cars = []; // one per racer: { racer, view, trail, prev }
+  let cars = [];
   let items;
   let colors = [];
   let kartType = 'comet';
-  let flag = 'fox'; // a mascot, or 'custom:' and the player's own characters
-  let mode = 'smart'; // 'easy', 'smart' or 'free'
+  let custom = { ...DEFAULT_CUSTOM };
+  let flag = 'fox';
+  let mode = 'smart';
+  let weatherPick = 'auto';
+  let fuelOn = true;
   let driving = false;
-  let room = null; // the online room we are in, or null
-  let lobby = null; // its latest lobby message
-  let onlineRace = false; // the race on screen is an online one
+  let paused = false;
+  let spectating = false;
+  let room = null;
+  let lobby = null;
+  let onlineRace = false;
   let useLock = 0;
-  let boostGuess = 0; // when we last started a nitro without waiting for the server
+  let boostGuess = 0;
   let lastCount = 9;
   let name = '';
-  const seatViews = {}; // 'place:kart' -> { view, tag }
+  let seatViews = {};
   let wrongWayFor = 0;
   let warnIn = 0;
   let resultsIn = 0;
-  const chase = { yaw: 0, fov: 62, shake: 0, distance: 6.2, time: 0, y: 0, slope: 0, orbit: 0.6 };
+  let cupState = null; // { tracks: [], index: number, scores: Map<name, { name, type, points, hits, isMe }> }
 
-  /** Put a race on screen. views and paints are in racer order. */
+  const settings = { camDist: 6.1, shadows: true, autoAccel: true };
+  try {
+    Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_STORE) ?? '{}'));
+  } catch {
+    // Default settings.
+  }
+
+  const chase = { yaw: 0, fov: 62, shake: 0, distance: settings.camDist, time: 0, y: 0, slope: 0, orbit: 0.6, finishOrbit: 0 };
+
+  function myKartPalette(type = kartType) {
+    const base = PLAYER[type] ?? PLAYER.comet;
+    return {
+      type,
+      paint: custom.paint || base.paint,
+      trim: custom.trim || base.trim,
+      suit: base.suit,
+      helmet: custom.helmet || custom.paint || base.paint,
+      wheels: custom.wheels || 'classic',
+      flame: custom.flame || 'fire',
+      number: custom.number || base.number,
+    };
+  }
+
+  function rebuildMyView(type = kartType) {
+    if (myViews[type]) {
+      scene.remove(myViews[type].root);
+      delete myViews[type];
+    }
+    const spec = myKartPalette(type);
+    myViews[type] = createKartView(buildKartModel(spec), flag, spec.paint);
+    return myViews[type];
+  }
+
+  function clearSeatViews() {
+    for (const v of Object.values(seatViews)) scene.remove(v.view.root);
+    seatViews = {};
+  }
+
   function stage(nextRace, nextMe, views, paints) {
     items?.dispose();
     for (const car of cars) scene.remove(car.view.root);
@@ -178,34 +240,56 @@ async function start() {
     chase.yaw = me.kart.yaw;
     chase.y = me.kart.y;
     chase.slope = 0;
+    chase.finishOrbit = 0;
     wrongWayFor = warnIn = resultsIn = 0;
     lastCount = 9;
     finalShown = false;
+    paused = false;
+    $('pause').hidden = true;
     hud.start(race);
     debt = 0;
-    // For tests and the browser console.
     window.karthero = { race, me, kart: me.kart, laps: me.laps, track, poseAt, safeSpeed, renderer, sound, room, cars };
   }
 
   function newRace() {
     onlineRace = false;
+    spectating = false;
     const free = mode === 'free' || Boolean(track.straight) || room !== null;
     const rivals = free ? [] : RIVALS;
-    // The player starts at the back of the grid: more to overtake.
+    const botLevel = mode === 'easy' ? 'easy' : 'smart';
     const next = createRace(track, {
-      drivers: [...rivals.map((r) => ({ name: r.name, kart: r.type, level: mode })), { name: 'You', kart: kartType, human: true }],
+      drivers: [...rivals.map((r) => ({ name: r.name, kart: r.type, level: botLevel })), { name: 'You', kart: kartType, human: true }],
       laps: free ? Infinity : 3,
       items: !free,
+      fuel: fuelOn && !free,
+      weather: weatherPick,
     });
-    myViews[kartType] ??= createKartView(buildKartModel({ type: kartType, ...PLAYER[kartType] }), flag, PLAYER[kartType].paint);
+    myViews[kartType] ??= rebuildMyView(kartType);
     myViews[kartType].setFlag(flag);
-    stage(next, next.racers.at(-1), [...(free ? [] : rivalViews), myViews[kartType]], [...rivals, PLAYER[kartType]].map((d) => d.paint));
+    const spec = myKartPalette(kartType);
+    stage(next, next.racers.at(-1), [...(free ? [] : rivalViews), myViews[kartType]], [...rivals.map((d) => d.paint), spec.paint]);
   }
 
   function seatView(place, driver, isMe) {
     const seat = SEATS[place % SEATS.length];
-    const key = `${place}:${driver.kart}`;
-    seatViews[key] ??= { view: createKartView(buildKartModel({ type: driver.kart, ...seat }), 'fox', seat.paint), tag: null };
+    const c = driver.custom ?? {};
+    const paint = c.paint || seat.paint;
+    const trim = c.trim || seat.trim;
+    const key = `${place}:${driver.kart}:${paint}:${trim}:${c.wheels ?? 'classic'}:${c.flame ?? 'fire'}:${c.number ?? seat.number}:${c.helmet ?? ''}`;
+    seatViews[key] ??= {
+      view: createKartView(buildKartModel({
+        type: driver.kart,
+        paint,
+        trim,
+        suit: seat.suit,
+        helmet: c.helmet || paint,
+        wheels: c.wheels || 'classic',
+        flame: c.flame || 'fire',
+        number: c.number || seat.number,
+      }), 'fox', paint),
+      tag: null,
+      paint,
+    };
     const kept = seatViews[key];
     const flown = currentFlag(driver.flag);
     kept.view.setFlag(isFlag(flown) ? flown : 'fox');
@@ -215,36 +299,43 @@ async function start() {
       kept.tag.material.dispose();
       kept.tag = null;
     }
-    if (!isMe) kept.view.root.add((kept.tag = nameTag(driver.name, seat.paint)));
+    if (!isMe) kept.view.root.add((kept.tag = nameTag(driver.name, paint)));
     return kept.view;
   }
 
-  /** The room started a race, or we came back to one. */
   function startOnline(info) {
-    if (info.you === null) return; // it began without us: wait in the lobby for the next one
     building++;
-    loadTrack(info.track);
+    loadTrack(info.track, info.weather ?? 'auto');
     tuning.suspend();
     onlineRace = true;
-    const next = createRace(track, { drivers: info.drivers, laps: info.laps, authority: false });
+    spectating = info.you === null;
+    const next = createRace(track, {
+      drivers: info.drivers,
+      laps: info.laps,
+      weather: info.weather ?? 'auto',
+      fuel: info.fuel ?? true,
+      authority: false,
+    });
     next.countdown = info.countdown;
     for (const r of next.racers) r.remote = r.id !== info.you;
     const views = info.drivers.map((d, i) => seatView(i, d, i === info.you));
-    stage(next, next.racers[info.you], views, info.drivers.map((_, i) => SEATS[i % SEATS.length].paint));
-    room.attach(next, me);
+    const paints = info.drivers.map((d, i) => d.custom?.paint || SEATS[i % SEATS.length].paint);
+    const focusRacer = spectating ? next.racers[0] : next.racers[info.you];
+    stage(next, focusRacer, views, paints);
+    room.attach(next, spectating ? null : me);
     $('results').hidden = true;
     showDriving();
-    hud.say('Get ready!', 2.4);
+    hud.say(spectating ? 'Spectating live race' : 'Get ready!', 2.4);
   }
 
   const pose = ({ x, y, z, yaw }) => ({ x, y, z, yaw });
   const myCar = () => cars[me.id];
   function useOnline() {
+    if (spectating) return;
     const now = performance.now();
     if (!me.item || me.finished || me.kart.spin > 0 || me.kart.fall > 0 || race.countdown > 0 || now < useLock) return;
     useLock = now + 300;
     room?.send({ t: 'u' });
-    // A boost should be instant; everything else waits for the server.
     if (BOOST[me.item]) {
       me.kart.boost = Math.max(me.kart.boost, BOOST[me.item]);
       boostGuess = now;
@@ -252,26 +343,42 @@ async function start() {
   }
 
   function swapOnline() {
-    if (!me.spare || me.finished) return;
-    room?.send({ t: 'w' });
+    if (!spectating && me.spare && !me.finished) room?.send({ t: 'w' });
   }
 
-  let finalShown = false; // the room's final results are on screen
+  let finalShown = false;
   let offline = false;
   function reset() {
-    if (me.finished || race.countdown > 0 || me.kart.fall > 0) return;
+    if (spectating || me.finished || race.countdown > 0 || me.kart.fall > 0) return;
     resetKart(me.kart, track);
     Object.assign(myCar().prev, pose(me.kart));
     chase.yaw = me.kart.yaw;
     myCar().trail.lastSkid = null;
   }
 
-  const input = createInput((code) => {
+  function togglePause() {
     if (!driving) return;
+    paused = !paused;
+    $('pause').hidden = !paused;
+    $('pauseRestart').hidden = onlineRace;
+    if (paused) sound.setMusic(false);
+    else if (race.countdown === 0) sound.setMusic(true, me.laps.lap === race.totalLaps ? 1.12 : 1);
+  }
+
+  const input = createInput((code) => {
+    if (code === 'Escape' && driving) {
+      togglePause();
+      return;
+    }
+    if (!driving || paused) return;
     if (code === 'KeyR') reset();
     if (code === 'KeyT' && !onlineRace) tuning.toggle();
     if (code === 'KeyM') toggleMute();
-    if (code === 'Escape') leaveRace();
+    if (code === 'KeyH') sound.play('horn', KARTS[me.type].pitch);
+    if (spectating && (code === 'ArrowRight' || code === 'KeyD')) {
+      me = race.racers[(me.id + 1) % race.racers.length];
+      hud.say(`Watching ${me.name}`, 1.2);
+    }
   });
 
   const showMute = () => ($('mute').textContent = sound.muted ? '🔇' : '🔊');
@@ -281,14 +388,12 @@ async function start() {
   }
   showMute();
 
-  // ------------------------------------------------------------ one fixed step
   function step(controls) {
     for (const car of cars) Object.assign(car.prev, pose(car.racer.kart));
     const bestBefore = me.laps.best;
     const coolBefore = !overheated(me.kart);
-    stepRace(race, { [me.id]: controls }, STEP);
+    stepRace(race, spectating ? {} : { [me.id]: controls }, STEP);
     if (track.straight) {
-      // Carried from one end to the other: move the last position too, so nothing slides across.
       const jump = me.kart.z - myCar().prev.z;
       if (Math.abs(jump) > track.length / 2) myCar().prev.z += Math.sign(jump) * track.length;
     }
@@ -297,13 +402,13 @@ async function start() {
       chase.shake = Math.max(chase.shake, Math.min(1, me.kart.hit / 18));
       particles.burst(me.kart.x, me.kart.y, me.kart.z, '#ffe9a0', 14);
       sound.play('hit', me.kart.hit / 22);
+      buzz(40);
     }
     for (const e of race.events.splice(0)) onEvent(e, bestBefore);
   }
 
   function onEvent(e, bestBefore) {
-    const mine = e.racer === me.id;
-    // Sounds fade with distance and are skipped when far away.
+    const mine = e.racer === me.id && !spectating;
     const near = e.x === undefined ? 1 : Math.max(0, 1 - Math.hypot(e.x - me.kart.x, e.z - me.kart.z) / 75);
     const racer = race.racers[e.racer];
     switch (e.type) {
@@ -316,9 +421,49 @@ async function start() {
       case 'go':
         hud.say('GO!', 1.2);
         sound.play('go');
+        sound.setMusic(true, 1);
         break;
       case 'pad':
-        if (mine) sound.play('pad');
+        if (mine) {
+          sound.play('pad');
+          buzz(25);
+        }
+        break;
+      case 'driftBoost':
+        if (near) particles.burst(e.x, e.y, e.z, ['#fff', '#38c8ff', '#ff9d1e', '#d64dff'][e.tier], 20);
+        if (mine) {
+          sound.play('driftBoost', e.tier);
+          hud.say(['', 'Mini-Turbo!', 'Super Turbo!', 'ULTRA TURBO!'][e.tier], 0.9);
+          buzz(30 + e.tier * 15);
+        }
+        break;
+      case 'trick':
+        if (near) particles.burst(e.x, e.y, e.z, '#ffe94d', 16);
+        if (mine) {
+          sound.play('trick');
+          hud.say('Air Trick!', 0.9);
+          buzz(30);
+        }
+        break;
+      case 'draft':
+        if (mine) {
+          sound.play('draft');
+          hud.say('Slipstream!', 0.9);
+        }
+        break;
+      case 'fuel':
+        if (near) particles.burst(e.x, e.y, e.z, '#3dff8f', 16);
+        if (mine) {
+          sound.play('fuel');
+          hud.say('Refueled!', 1.0);
+        }
+        break;
+      case 'lowFuel':
+        if (mine) {
+          sound.play('lowFuel');
+          hud.say('LOW FUEL!', 1.4);
+          buzz([40, 40, 40]);
+        }
         break;
       case 'box':
         if (near) particles.burst(e.x, e.y, e.z, '#7fe3ff', 18);
@@ -336,8 +481,10 @@ async function start() {
           if (onlineRace && mine) boostGuess = 0;
           if (near) particles.burst(e.x, e.y, e.z, '#ffb300', 18);
           sound.play('boost', 2, near);
-        } else if (e.item === 'rocket') sound.play('launch', null, near);
+        } else if (e.item === 'star') sound.play('star', null, near);
+        else if (e.item === 'rocket' || e.item === 'disc' || e.item === 'freeze') sound.play('launch', null, near);
         else if (e.item === 'shield') sound.play('shield', null, near);
+        else if (e.item === 'magnet') sound.play('magnet', null, near);
         else if (e.item !== 'pulse') sound.play('drop', null, near);
         break;
       case 'pulse':
@@ -359,23 +506,53 @@ async function start() {
         sound.play('block', null, near);
         if (mine) hud.say('Blocked!');
         break;
+      case 'freeze':
+        particles.burst(e.x, e.y, e.z, '#8ae6ff', 24);
+        sound.play('freeze', null, near);
+        if (onlineRace) racer.kart.frozen = e.seconds;
+        if (mine) {
+          hud.say('Frozen!');
+          buzz(60);
+        } else if (e.by === me.id) {
+          hud.say(`You froze ${racer.name}!`);
+          hud.feed(`❄️ ${me.name} froze ${racer.name}`);
+        }
+        break;
+      case 'magnet':
+        particles.burst(e.x, e.y, e.z, '#ff6a4d', 18);
+        if (mine) hud.say('EMP Drained!');
+        else if (e.by === me.id) hud.feed(`🧲 ${me.name} zapped ${racer.name}`);
+        break;
       case 'hit':
         particles.burst(e.x, e.y, e.z, '#ffe9a0', 22);
         sound.play('spin', null, near);
         if (onlineRace) {
           racer.kart.spin = racer.kart.spinTotal = e.seconds;
-          if (mine) Object.assign(me.kart, { boost: 0, burning: false, burnout: 0 });
+          if (mine) Object.assign(me.kart, { boost: 0, burning: false, burnout: 0, drifting: 0, driftTier: 0 });
         }
         if (mine) {
           chase.shake = 1;
-          hud.say({ rocket: 'Rocketed!', mine: 'Boom!', oil: 'Slipped!', pulse: 'Zapped!' }[e.cause]);
-        } else if (e.by === me.id) hud.say(`You hit ${racer.name}!`);
+          buzz(120);
+          hud.say({ rocket: 'Rocketed!', mine: 'Boom!', oil: 'Slipped!', pulse: 'Zapped!', disc: 'Sliced!', fake: 'Tricked!', star: 'Smashed!' }[e.cause] ?? 'Hit!');
+        } else if (e.by === me.id) {
+          hud.say(`You hit ${racer.name}!`);
+          hud.feed(`💥 ${me.name} hit ${racer.name}`);
+        } else if (e.by !== undefined) {
+          hud.feed(`💥 ${race.racers[e.by]?.name ?? '?'} hit ${racer.name}`);
+        }
         break;
       case 'bump':
         if (near) particles.burst(e.x, e.y, e.z, '#ffe9a0', 6);
         if (e.a === me.id || e.b === me.id) {
           sound.play('hit', e.strength / 30);
           chase.shake = Math.max(chase.shake, Math.min(0.5, e.strength / 30));
+          // Apply gentle online knockback when server reports a remote-remote bump.
+          if (onlineRace && e.nx !== undefined) {
+            const sign = e.a === me.id ? -1 : 1;
+            const impulse = Math.min(8, e.strength * 0.45);
+            me.kart.vx += e.nx * impulse * sign;
+            me.kart.vz += e.nz * impulse * sign;
+          }
         }
         break;
       case 'launch':
@@ -400,7 +577,6 @@ async function start() {
         }
         break;
       case 'rescue':
-        // Jump straight to the new place instead of sliding there.
         Object.assign(cars[racer.id].prev, pose(racer.kart));
         cars[racer.id].trail.lastSkid = null;
         if (mine) {
@@ -413,6 +589,7 @@ async function start() {
         if (mine && !me.finished) {
           const record = bestBefore === null || me.laps.last < bestBefore;
           const final = me.laps.lap === race.totalLaps;
+          if (final) sound.setMusic(true, 1.13);
           hud.say(final ? 'Final lap!' : `${formatTime(me.laps.last)}${record && bestBefore !== null ? ' · Best lap!' : ''}`, 2.2);
           sound.play(record ? 'best' : 'lap');
         }
@@ -421,13 +598,16 @@ async function start() {
         if (mine) {
           hud.say('Finish!', 2.4);
           sound.play('best');
-          resultsIn = 2.2;
+          sound.setMusic(false);
+          for (let i = 0; i < 4; i++) {
+            particles.burst(me.kart.x + (i - 1.5) * 2, me.kart.y + 1.5, me.kart.z, ['#ffc83d', '#22e6ff', '#ff5fb0', '#3dff8f'][i], 20);
+          }
+          resultsIn = 2.4;
         }
         break;
     }
   }
 
-  // ------------------------------------------------------------ drawing
   const look = new THREE.Vector3();
   function draw(alpha, dt, lookBack) {
     for (const { racer, view, trail, prev } of cars) {
@@ -442,6 +622,19 @@ async function start() {
     }
     items.update(dt, cars.map((c) => c.view.root), particles);
     particles.update(dt);
+
+    // Storm lightning flash & thunder.
+    if (world?.userData.lightning > 0) {
+      const flash = world.userData.lightning;
+      sun.intensity = baseSunIntensity + flash * 5;
+      hemi.intensity = baseHemiIntensity + flash * 2.5;
+      if (flash > 0.9 && lastLightning <= 0.9 && driving) sound.play('thunder');
+      lastLightning = flash;
+    } else {
+      sun.intensity = baseSunIntensity;
+      hemi.intensity = baseHemiIntensity;
+      lastLightning = 0;
+    }
 
     const { kart } = me;
     const { x, y, z } = myCar().view.root.position;
@@ -459,28 +652,32 @@ async function start() {
     chase.shake *= Math.exp(-7 * dt);
     chase.time += dt;
     const fast = Math.max(0, Math.min(1.5, kart.speed / TUNING.maxSpeed));
-    const boosting = kart.boost > 0;
-    // Low and close; boosting lets the kart pull away from the camera for a moment.
-    chase.distance += ((boosting ? 7.1 : 5.9 + fast * 0.3) - chase.distance) * (1 - Math.exp(-4 * dt));
+    const boosting = kart.boost > 0 || kart.star > 0;
+    const baseDist = settings.camDist;
+    chase.distance += ((boosting ? baseDist + 1.0 : baseDist - 0.2 + fast * 0.3) - chase.distance) * (1 - Math.exp(-4 * dt));
     const shake = calm ? 0 : chase.shake * 0.5;
     const rumble = calm ? 0 : Math.max(0, fast - 0.6) * 0.035 + (boosting ? 0.035 : 0) + (kart.burning ? 0.03 : 0) + (kart.offroad ? fast * 0.12 : 0);
     const bobX = Math.sin(chase.time * 53) * rumble + (Math.random() - 0.5) * shake;
     const bobY = Math.sin(chase.time * 67) * rumble + (Math.random() - 0.5) * shake;
+
     if (!driving) {
-      // In the menu, circle the chosen kart.
       chase.orbit += calm ? 0 : dt * 0.35;
       const a = yaw + Math.PI * 0.15 + Math.sin(chase.orbit) * 0.75;
       const far = camera.aspect < 1 ? 9.5 : 7.2;
       camera.position.set(x + Math.sin(a) * far, y + 2.3, z + Math.cos(a) * far);
       camera.lookAt(look.set(x, y - (camera.aspect < 1 ? 1.6 : 1), z));
+    } else if (me.finished && !spectating) {
+      chase.finishOrbit += dt * 0.9;
+      const a = yaw + chase.finishOrbit;
+      camera.position.set(x + Math.sin(a) * 6.8, y + 2.6, z + Math.cos(a) * 6.8);
+      camera.lookAt(look.set(x, y + 0.8, z));
     } else if (kart.fall > 0) {
-      camera.lookAt(look.set(x, y, z)); // stay up on the road and watch
+      camera.lookAt(look.set(x, y, z));
     } else {
       camera.position.set(x - fx * chase.distance - fz * bobX, chase.y + 2.75 - slope * chase.distance * 0.8 + bobY, z - fz * chase.distance + fx * bobX);
       camera.lookAt(look.set(x + fx * 6, chase.y + 1.25 + slope * 6, z + fz * 6));
     }
-    if (!calm && driving) camera.rotateZ(kart.yawRate * fast * -0.018 * way); // lean into bends
-    // A wider view at speed makes boosts feel fast. Portrait screens need more room.
+    if (!calm && driving && !me.finished) camera.rotateZ(kart.yawRate * fast * -0.018 * way);
     const base = camera.aspect < 1 ? 78 : 62;
     const want = !driving ? 50 : base + (calm ? 0 : fast * 14 + (boosting ? 12 : 0));
     chase.fov += (want - chase.fov) * (1 - Math.exp(-5 * dt));
@@ -491,8 +688,7 @@ async function start() {
     sky.position.set(x, y, z);
     sun.target.position.set(x, y, z);
     sun.position.copy(sun.target.position).add(lightFrom);
-    const rocket = hud.update(race, me, wrongWayFor > 1, colors);
-    // Beep faster as a rocket closes in.
+    const rocket = hud.update(race, me, wrongWayFor > 1 && !spectating, colors);
     warnIn -= dt;
     if (rocket !== null && driving && !me.finished && warnIn <= 0) {
       sound.play('warn');
@@ -501,11 +697,10 @@ async function start() {
     renderer.render(scene, camera);
   }
 
-  // If this device can't keep up, draw fewer pixels rather than fewer frames.
   let frames = 0;
   let frameTime = 0;
   function adaptSharpness(dt) {
-    if (!driving || dt >= 0.1) return; // a stall or a hidden tab says nothing about speed
+    if (!driving || paused || dt >= 0.1) return;
     frames++;
     frameTime += dt;
     if (frameTime < 2) return;
@@ -516,17 +711,16 @@ async function start() {
     frames = frameTime = 0;
   }
 
-  // Sound can only start from a tap or key press.
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => sound.unlock());
 
   let last = performance.now();
   let debt = 0;
   const frame = (now) => {
-    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); // after a hidden tab, don't race to catch up
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     adaptSharpness(dt);
     const controls = input.read();
-    if (driving) {
+    if (driving && !paused) {
       debt += dt;
       let use = input.takeUse();
       let swap = input.takeSwap();
@@ -535,9 +729,7 @@ async function start() {
         if (swap) swapOnline();
         use = swap = false;
         const left = room?.countdown() ?? null;
-        // Our countdown follows the server's clock.
         if (race.countdown > 0 && left !== null) {
-          // Exactly one step when it's time, so rounding can never keep GO waiting.
           race.countdown = left > 0 ? left + Math.floor(debt / STEP) * STEP : STEP;
         }
       }
@@ -546,7 +738,6 @@ async function start() {
         use = swap = false;
         debt -= STEP;
       }
-      // No step ran this frame; keep the presses for the next one.
       if (use) input.holdUse();
       if (swap) input.holdSwap();
       const { kart } = me;
@@ -554,9 +745,9 @@ async function start() {
       wrongWayFor = backwards ? wrongWayFor + dt : 0;
       const waiting = race.countdown > 0;
       sound.update(waiting ? { ...kart, speed: 0 } : kart, controls, TUNING.maxSpeed, dt, KARTS[me.type].pitch, !theme.quiet);
-      if (me.finished) {
+      if (me.finished && !spectating && !finalShown) {
         resultsIn -= dt;
-        if (resultsIn <= 0 && !finalShown) hud.results(race, me, { online: onlineRace });
+        if (resultsIn <= 0) showFinishResults();
       }
       if (onlineRace && room) {
         room.frame(dt);
@@ -564,21 +755,55 @@ async function start() {
         $('netStatus').hidden = !offline && room.silentFor() < 1500 || finalShown;
       }
     }
-    draw(debt / STEP, dt, controls.back && driving);
+    draw(debt / STEP, dt, controls.back && driving && !paused);
   };
 
-  // ------------------------------------------------------------ menu
+  function showFinishResults() {
+    finalShown = true;
+    if (cupState) {
+      const order = standings(race);
+      order.forEach((r, idx) => {
+        const entry = cupState.scores.get(r.name);
+        if (entry) {
+          entry.points += CUP_POINTS[idx] ?? 2;
+          entry.hits += r.hitsLanded;
+        }
+      });
+      const sorted = [...cupState.scores.values()]
+        .sort((a, b) => b.points - a.points)
+        .map((s, idx) => ({ ...s, rank: idx + 1 }));
+      const isLast = cupState.index + 1 >= cupState.tracks.length;
+      $('resultCol4').textContent = 'Points';
+      $('again').textContent = isLast ? 'New Cup' : `Next Race (${cupState.index + 2}/${cupState.tracks.length})`;
+      hud.results(race, me, { cupStandings: sorted, cupProgress: isLast ? null : `${cupState.index + 1}/${cupState.tracks.length}` });
+    } else {
+      $('resultCol4').textContent = 'Time';
+      $('again').textContent = onlineRace ? 'Back to lobby' : 'Race again';
+      hud.results(race, me, { online: onlineRace });
+    }
+  }
+
+  // ------------------------------------------------------------ menu & customization
   const pressed = (attr, value) => {
-    for (const b of document.querySelectorAll(`[data-${attr}]`)) b.setAttribute('aria-pressed', b.dataset[attr] === value);
+    for (const b of document.querySelectorAll(`[data-${attr}]`)) b.setAttribute('aria-pressed', b.dataset[attr] === String(value));
   };
   const remember = () => {
-    if (room && !onlineRace) room.send({ t: 'me', kart: kartType, flag, map: document.querySelector('[data-track][aria-pressed=true]')?.dataset.track });
+    if (room && !onlineRace) {
+      room.send({
+        t: 'me',
+        kart: kartType,
+        flag,
+        custom,
+        map: document.querySelector('[data-track][aria-pressed=true]')?.dataset.track,
+      });
+    }
     try {
-      localStorage.setItem(STORE, JSON.stringify({ track: track.id, kart: kartType, mode, flag, name }));
+      localStorage.setItem(STORE, JSON.stringify({ track: track.id, kart: kartType, mode, flag, name, weather: weatherPick, fuel: fuelOn, custom }));
     } catch {
-      // Not remembered.
+      // Ignore storage error.
     }
   };
+
   function chooseKart(type) {
     kartType = type;
     pressed('kart', type);
@@ -593,6 +818,7 @@ async function start() {
     myViews[kartType]?.setFlag(next);
     remember();
   }
+
   for (const [key, mascot] of Object.entries(MASCOTS)) {
     const button = document.createElement('button');
     button.className = 'flag';
@@ -606,26 +832,25 @@ async function start() {
     $('flags').insertBefore(button, $('flagText'));
   }
   $('flagText').oninput = (e) => {
-    if (e.isComposing) return; // still choosing a character on the keyboard
+    if (e.isComposing) return;
     const text = firstCharacters($('flagText').value);
     if (text) chooseFlag(`custom:${text}`);
   };
   $('flagText').onchange = () => {
-    // Show exactly what fits on the flag.
     const text = firstCharacters($('flagText').value);
     $('flagText').value = text;
     if (text) chooseFlag(`custom:${text}`);
     else if (flag.startsWith('custom:')) chooseFlag('fox');
   };
+
   let building = 0;
   function chooseTrack(id) {
     pressed('track', id);
     $('startText').textContent = 'Building the map…';
-    // Let the message paint first; only the latest pick is built.
     const mine = ++building;
     setTimeout(() => {
       if (mine !== building || driving) return;
-      loadTrack(id);
+      loadTrack(id, weatherPick);
       newRace();
       const def = tracks[id];
       $('startText').textContent = `${def.name}: ${def.blurb}`;
@@ -637,11 +862,11 @@ async function start() {
     card.className = 'card';
     card.dataset.track = def.id;
     const canvas = document.createElement('canvas');
-    const name = document.createElement('span');
-    name.textContent = def.name;
+    const title = document.createElement('span');
+    title.textContent = def.name;
     const votes = document.createElement('span');
     votes.className = 'votes';
-    card.append(canvas, name, votes);
+    card.append(canvas, title, votes);
     card.onclick = () => chooseTrack(def.id);
     $('tracks').append(card);
     drawThumb(canvas, tracks[def.id], THEMES[def.id].menu);
@@ -650,8 +875,8 @@ async function start() {
     const card = document.createElement('button');
     card.className = 'card';
     card.dataset.kart = key;
-    const name = document.createElement('span');
-    name.textContent = def.name;
+    const title = document.createElement('span');
+    title.textContent = def.name;
     const bars = document.createElement('dl');
     for (const [stat, value] of Object.entries(statBars(key))) {
       const label = document.createElement('dt');
@@ -661,10 +886,121 @@ async function start() {
       bar.setAttribute('aria-label', `${Math.round(value * 100)}%`);
       bars.append(label, bar);
     }
-    card.append(name, bars);
+    card.append(title, bars);
     card.onclick = () => chooseKart(key);
     $('karts').append(card);
   }
+
+  // Weather buttons.
+  for (const key of WEATHER_CHOICES) {
+    const w = WEATHERS[key];
+    const b = document.createElement('button');
+    b.className = 'alt smallBtn';
+    b.dataset.weather = key;
+    b.title = w.blurb;
+    b.textContent = `${w.icon} ${w.name}`;
+    b.onclick = () => {
+      if (room && !onlineRace) {
+        if (lobby?.host === lobby?.you) room.send({ t: 'weather', weather: key });
+        return;
+      }
+      weatherPick = key;
+      pressed('weather', key);
+      loadTrack(track.id, weatherPick);
+      newRace();
+      remember();
+    };
+    $('weathers').append(b);
+  }
+
+  $('fuelToggle').onclick = () => {
+    if (room && !onlineRace) {
+      if (lobby?.host === lobby?.you) room.send({ t: 'fuel', fuel: !fuelOn });
+      return;
+    }
+    fuelOn = !fuelOn;
+    $('fuelToggle').textContent = fuelOn ? '⛽ On' : '⛽ Off';
+    $('fuelToggle').setAttribute('aria-pressed', fuelOn);
+    newRace();
+    remember();
+  };
+
+  // Customization Panel.
+  function setupSwatches(containerId, field) {
+    const box = $(containerId);
+    const none = document.createElement('button');
+    none.className = 'swatch';
+    none.style.background = 'linear-gradient(135deg,#fff,#999)';
+    none.title = 'Default';
+    none.onclick = () => {
+      custom[field] = '';
+      refreshCustomUI();
+    };
+    box.append(none);
+    for (const hex of PAINT_PALETTE) {
+      const b = document.createElement('button');
+      b.className = 'swatch';
+      b.style.background = hex;
+      b.dataset.hex = hex;
+      b.onclick = () => {
+        custom[field] = hex;
+        refreshCustomUI();
+      };
+      box.append(b);
+    }
+  }
+  setupSwatches('paintSwatches', 'paint');
+  setupSwatches('trimSwatches', 'trim');
+  setupSwatches('helmetSwatches', 'helmet');
+
+  for (const [k, def] of Object.entries(WHEEL_STYLES)) {
+    const b = document.createElement('button');
+    b.className = 'alt smallBtn';
+    b.dataset.wheel = k;
+    b.textContent = def.name;
+    b.onclick = () => {
+      custom.wheels = k;
+      refreshCustomUI();
+    };
+    $('wheelChoices').append(b);
+  }
+  for (const [k, def] of Object.entries(FLAME_STYLES)) {
+    const b = document.createElement('button');
+    b.className = 'alt smallBtn';
+    b.dataset.flame = k;
+    b.textContent = def.name;
+    b.onclick = () => {
+      custom.flame = k;
+      refreshCustomUI();
+    };
+    $('flameChoices').append(b);
+  }
+  $('customNumber').oninput = () => {
+    custom.number = $('customNumber').value.replace(/[^0-9A-Za-z]/g, '').slice(0, 2).toUpperCase() || '7';
+    refreshCustomUI();
+  };
+  function refreshCustomUI() {
+    for (const row of ['paintSwatches', 'trimSwatches', 'helmetSwatches']) {
+      const field = row.replace('Swatches', '');
+      for (const b of $(row).children) b.setAttribute('aria-pressed', (b.dataset.hex ?? '') === custom[field]);
+    }
+    pressed('wheel', custom.wheels);
+    pressed('flame', custom.flame);
+    $('customNumber').value = custom.number;
+    rebuildMyView(kartType);
+    newRace();
+    remember();
+  }
+  $('openCustom').onclick = () => {
+    refreshCustomUI();
+    $('customPanel').hidden = false;
+  };
+  $('customReset').onclick = () => {
+    custom = { ...DEFAULT_CUSTOM };
+    refreshCustomUI();
+  };
+  $('customDone').onclick = () => ($('customPanel').hidden = true);
+
   for (const b of document.querySelectorAll('[data-mode]')) {
     b.onclick = () => {
       mode = b.dataset.mode;
@@ -673,42 +1009,124 @@ async function start() {
       remember();
     };
   }
+
+  // Settings & Pause controls.
+  function syncSettingsUI() {
+    const v = sound.volumes;
+    $('volMaster').value = v.master;
+    $('volMusic').value = v.music;
+    $('volSfx').value = v.sfx;
+    $('volEngine').value = v.engine;
+    $('camDist').value = settings.camDist;
+    $('optShadows').checked = settings.shadows;
+    $('optAutoAccel').checked = settings.autoAccel;
+    renderer.shadowMap.enabled = settings.shadows;
+    input.setTouchAutoAccel(settings.autoAccel);
+  }
+  for (const [id, key] of [['volMaster', 'master'], ['volMusic', 'music'], ['volSfx', 'sfx'], ['volEngine', 'engine']]) {
+    $(id).oninput = (e) => sound.setVolume(key, +e.target.value);
+  }
+  const saveSettings = () => {
+    try {
+      localStorage.setItem(SETTINGS_STORE, JSON.stringify(settings));
+    } catch {
+      // Ignore.
+    }
+  };
+  $('camDist').oninput = (e) => {
+    settings.camDist = +e.target.value;
+    saveSettings();
+  };
+  $('optShadows').onchange = (e) => {
+    settings.shadows = e.target.checked;
+    renderer.shadowMap.enabled = settings.shadows;
+    saveSettings();
+  };
+  $('optAutoAccel').onchange = (e) => {
+    settings.autoAccel = e.target.checked;
+    input.setTouchAutoAccel(settings.autoAccel);
+    saveSettings();
+  };
+  $('openSettings').onclick = () => {
+    syncSettingsUI();
+    $('pauseRestart').hidden = true;
+    $('pauseQuit').hidden = true;
+    $('pause').hidden = false;
+  };
+  $('pauseResume').onclick = () => {
+    $('pause').hidden = true;
+    $('pauseRestart').hidden = false;
+    $('pauseQuit').hidden = false;
+    if (driving) {
+      paused = false;
+      if (race.countdown === 0) sound.setMusic(true, me.laps.lap === race.totalLaps ? 1.12 : 1);
+    }
+  };
+  $('pauseBtn').onclick = togglePause;
+  $('pauseRestart').onclick = () => {
+    $('pause').hidden = true;
+    paused = false;
+    go(cupState !== null);
+  };
+  $('pauseQuit').onclick = () => {
+    $('pause').hidden = true;
+    paused = false;
+    if (onlineRace) leaveRoom();
+    else openMenu();
+  };
+  $('openCredits').onclick = () => ($('creditsPanel').hidden = false);
+  $('creditsClose').onclick = () => ($('creditsPanel').hidden = true);
+
   function openMenu() {
     driving = false;
+    paused = false;
+    cupState = null;
     tuning.resume();
     sound.quiet();
     room?.detach();
     newRace();
-    for (const id of ['hud', 'mute', 'touch', 'results', 'tuning', 'netStatus']) $(id).hidden = true;
+    for (const id of ['hud', 'mute', 'pauseBtn', 'touch', 'results', 'tuning', 'netStatus', 'pause']) $(id).hidden = true;
     $('start').hidden = false;
     $('startText').textContent = `${track.name}: ${track.blurb}`;
   }
+
   function showDriving() {
     document.activeElement?.blur();
-    for (const id of ['start', 'join']) $(id).hidden = true;
+    for (const id of ['start', 'join', 'customPanel', 'creditsPanel']) $(id).hidden = true;
     $('hud').hidden = false;
     $('mute').hidden = false;
+    $('pauseBtn').hidden = false;
     $('touch').hidden = !isTouch;
     document.body.classList.toggle('touch', isTouch);
-    $('again').textContent = onlineRace ? 'Back to lobby' : 'Race again';
     $('menu').textContent = onlineRace ? 'Leave room' : 'Menu';
     input.takeUse();
     input.takeSwap();
     driving = true;
   }
-  function go() {
-    building++; // cancel a map still waiting to be built
-    const picked = document.querySelector('[data-track][aria-pressed=true]').dataset.track;
-    loadTrack(picked);
+
+  function go(keepCup = false) {
+    building++;
+    if (!keepCup && mode === 'cup') {
+      const picked = document.querySelector('[data-track][aria-pressed=true]').dataset.track;
+      const pool = TRACKS.map((t) => t.id).filter((id) => id !== picked);
+      const cupTracks = [picked, ...pool.slice(0, 3)];
+      const scores = new Map();
+      for (const d of [...RIVALS, { name: 'You', type: kartType, isMe: true }]) {
+        scores.set(d.name, { name: d.name, type: d.type, points: 0, hits: 0, isMe: Boolean(d.isMe) });
+      }
+      cupState = { tracks: cupTracks, index: 0, scores };
+    } else if (!keepCup) {
+      cupState = null;
+    }
+    const targetTrack = cupState ? cupState.tracks[cupState.index] : document.querySelector('[data-track][aria-pressed=true]').dataset.track;
+    pressed('track', targetTrack);
+    loadTrack(targetTrack, weatherPick);
     newRace();
     showDriving();
     sound.unlock();
-    hud.say('3', 0.95);
+    if (cupState) hud.say(`Cup ${cupState.index + 1}/4: ${track.name}`, 2.2);
+    else hud.say('3', 0.95);
     sound.play('beep');
-  }
-  function leaveRace() {
-    if (!onlineRace) openMenu();
-    else if (confirm('Leave this race and the room?')) leaveRoom();
   }
 
   // ------------------------------------------------------------ playing with friends
@@ -741,10 +1159,10 @@ async function start() {
   }
   function connect(code) {
     if (track.id === TEST_TRACK.id) chooseTrack(TRACKS[0].id);
-    // The vote is the card picked in the menu, not the map being raced.
     const vote = () => document.querySelector('[data-track][aria-pressed=true]')?.dataset.track;
     let voted = false;
-    const mine = joinRoom(code, () => ({ name, kart: kartType, flag, map: vote() }), {
+    let isReady = false;
+    const mine = joinRoom(code, () => ({ name, kart: kartType, flag, custom, map: vote() }), {
       onStatus(status) {
         offline = status !== 'open';
         $('lobbyNote').textContent = offline ? 'Connecting…' : '';
@@ -759,12 +1177,15 @@ async function start() {
         if (!voted) remember();
         voted = true;
       },
+      onEmote(msg) {
+        if (onlineRace) hud.feed(`💬 ${msg.name}: ${msg.text}`);
+        else $('lobbyNote').textContent = `${msg.name}: "${msg.text}"`;
+      },
       onRace: startOnline,
       onEvents(events) {
         if (onlineRace) for (const e of events) onEvent(e, me.laps.best);
       },
       onSync() {
-        // Moved by the server: jump there instead of sliding.
         Object.assign(myCar().prev, pose(me.kart));
         chase.yaw = me.kart.yaw;
         chase.y = me.kart.y;
@@ -776,6 +1197,9 @@ async function start() {
           Object.assign(r, { rank: row.rank, hitsLanded: row.hits, finished: row.time !== null, time: row.time });
         }
         finalShown = true;
+        sound.setMusic(false);
+        $('resultCol4').textContent = 'Time';
+        $('again').textContent = 'Back to lobby';
         hud.results(race, me, { online: true, over: true });
       },
       onFatal(text) {
@@ -783,6 +1207,11 @@ async function start() {
         openJoin('', text);
       },
     });
+    $('readyBtn').onclick = () => {
+      isReady = !isReady;
+      $('readyBtn').setAttribute('aria-pressed', isReady);
+      mine.send({ t: 'ready', ready: isReady });
+    };
     room = mine;
     offline = true;
     showRoomRows();
@@ -794,6 +1223,7 @@ async function start() {
     lobby = null;
     offline = false;
     onlineRace = false;
+    clearSeatViews();
     history.replaceState(null, '', location.pathname);
     showRoomRows();
     for (const el of document.querySelectorAll('.votes')) el.textContent = '';
@@ -814,9 +1244,13 @@ async function start() {
     const host = lobby.host === lobby.you;
     $('players').replaceChildren(...lobby.players.map((p) => {
       const row = el('li', p.connected ? '' : 'gone');
+      const left = el('div', 'pName');
+      const flagCanvas = document.createElement('canvas');
+      drawFlag(flagCanvas, currentFlag(p.flag));
+      left.append(flagCanvas, el('b', '', `${p.name}${p.id === lobby.you ? ' (you)' : ''}${p.ready ? ' ✅' : ''}`));
       row.append(
-        el('b', '', p.name + (p.id === lobby.you ? ' (you)' : '')),
-        el('span', '', `${p.id === lobby.host ? '👑 ' : ''}${KARTS[p.kart].name} · ${tracks[p.map]?.name ?? ''}${p.connected ? '' : ' · offline'}`),
+        left,
+        el('span', '', `${p.id === lobby.host ? '👑 ' : ''}${KARTS[p.kart]?.name ?? p.kart} · ${tracks[p.map]?.name ?? ''}${p.connected ? '' : ' · offline'}`),
       );
       return row;
     }));
@@ -825,12 +1259,20 @@ async function start() {
       card.querySelector('.votes').textContent = votes ? `${votes} ${votes === 1 ? 'vote' : 'votes'}` : '';
     }
     pressed('bots', lobby.bots);
-    for (const b of document.querySelectorAll('[data-bots]')) b.disabled = !host;
+    pressed('weather', lobby.weather ?? 'auto');
+    fuelOn = lobby.fuel ?? true;
+    $('fuelToggle').textContent = fuelOn ? '⛽ On' : '⛽ Off';
+    $('fuelToggle').setAttribute('aria-pressed', fuelOn);
+    for (const b of document.querySelectorAll('[data-bots], [data-weather], #fuelToggle')) b.disabled = !host;
     $('startRoom').hidden = !host;
     $('startRoom').disabled = lobby.racing;
     const hostName = lobby.players.find((p) => p.id === lobby.host)?.name ?? 'the host';
-    $('lobbyNote').textContent = lobby.racing ? 'Race in progress. You can join the next one.'
+    $('lobbyNote').textContent = lobby.racing ? 'Race in progress. Joining will spectate!'
       : host ? 'Pick a map to vote. Most votes wins.' : `Pick a map to vote. ${hostName} starts the race.`;
+  }
+
+  for (const btn of document.querySelectorAll('.emoteBtn')) {
+    btn.onclick = () => room?.send({ t: 'emote', text: btn.dataset.emote });
   }
   $('friends').onclick = () => openJoin();
   $('joinCancel').onclick = () => ($('join').hidden = true);
@@ -847,7 +1289,8 @@ async function start() {
   $('copyLink').onclick = async () => {
     const link = inviteLink(lobby.code);
     try {
-      await navigator.clipboard.writeText(link);
+      if (navigator.share && isTouch) await navigator.share({ title: 'KartHero Race', text: `Join room ${lobby.code}`, url: link });
+      else await navigator.clipboard.writeText(link);
       $('copyLink').textContent = 'Copied!';
       setTimeout(() => ($('copyLink').textContent = 'Copy invite link'), 1600);
     } catch {
@@ -855,8 +1298,23 @@ async function start() {
     }
   };
 
-  $('go').onclick = go;
-  $('again').onclick = () => (onlineRace ? openMenu() : go());
+  $('go').onclick = () => go(false);
+  $('again').onclick = () => {
+    if (onlineRace) {
+      openMenu();
+      return;
+    }
+    if (cupState) {
+      if (cupState.index + 1 < cupState.tracks.length) {
+        cupState.index++;
+        go(true);
+      } else {
+        go(false);
+      }
+      return;
+    }
+    go(false);
+  };
   $('menu').onclick = () => (onlineRace ? leaveRoom() : openMenu());
   $('reset').onclick = reset;
   $('mute').onclick = () => {
@@ -868,18 +1326,26 @@ async function start() {
   try {
     saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
   } catch {
-    // Start fresh.
+    // Ignore.
   }
-  if (['easy', 'smart', 'free'].includes(saved.mode)) mode = saved.mode;
+  if (['easy', 'smart', 'cup', 'free'].includes(saved.mode)) mode = saved.mode;
   if (Object.hasOwn(KARTS, saved.kart ?? '')) kartType = saved.kart;
+  if (WEATHER_CHOICES.includes(saved.weather)) weatherPick = saved.weather;
+  if (typeof saved.fuel === 'boolean') fuelOn = saved.fuel;
+  if (saved.custom) custom = sanitizeCustom(saved.custom);
   const first = Object.hasOwn(tracks, saved.track ?? '') ? saved.track : TRACKS[0].id;
   saved.flag = currentFlag(saved.flag);
   if (isFlag(saved.flag)) flag = saved.flag;
   if (typeof saved.name === 'string') name = saved.name.slice(0, 14);
   if (flag.startsWith('custom:')) $('flagText').value = flag.slice(7);
+
+  syncSettingsUI();
   pressed('mode', mode);
   pressed('track', first);
-  loadTrack(first);
+  pressed('weather', weatherPick);
+  $('fuelToggle').textContent = fuelOn ? '⛽ On' : '⛽ Off';
+  $('fuelToggle').setAttribute('aria-pressed', fuelOn);
+  loadTrack(first, weatherPick);
   chooseKart(kartType);
   chooseFlag(flag);
   $('startText').textContent = `${track.name}: ${track.blurb}`;
@@ -888,14 +1354,13 @@ async function start() {
   $('go').focus({ preventScroll: true });
   renderer.setAnimationLoop(frame);
 
-  // An invite link, or a refresh while in a room.
   const invited = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase();
   if (/^[A-Z0-9]{4}$/.test(invited)) {
     let seat = null;
     try {
       seat = sessionStorage.getItem(`karthero-seat-${invited}`);
     } catch {
-      // Ask for a name instead.
+      // Ignore.
     }
     if (seat) connect(invited);
     else openJoin(invited);

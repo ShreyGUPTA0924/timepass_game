@@ -1,34 +1,48 @@
-// The compact messages sent many times a second, shared by browser and server.
+// Compact messages sent many times a second, shared by browser and server.
 import { ITEMS } from './items.js';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const MAX_PLAYERS = 6;
 export const BOT_CHOICES = ['none', 'easy', 'smart'];
-export const SEND_MS = 50; // how often a browser reports its kart, and the server reports everyone
+export const SEND_MS = 50; // 20 Hz updates
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const ITEM_KEYS = Object.keys(ITEMS);
-const KINDS = ['rocket', 'mine', 'oil'];
-const FLAGS = ['air', 'offroad', 'skidding', 'boost', 'burning', 'fall', 'launch', 'hot'];
-const KART_LENGTH = 9;
+const KINDS = ['rocket', 'mine', 'oil', 'freeze', 'disc', 'fake'];
+const FLAGS = ['air', 'offroad', 'skidding', 'boost', 'burning', 'fall', 'launch', 'hot', 'star', 'frozen', 'drifting', 'tricking', 'drafting', 'refueling'];
+const KART_LENGTH = 11;
 
-/** A kart as numbers: position, heading, velocity, steering and what it is doing. */
+/** A kart as numbers: position, heading, velocity, steering, fuel, driftTier, flags. */
 export function packKart(k) {
-  const on = [k.air, k.offroad, k.skidding, k.boost > 0, k.burning, k.fall > 0, k.launch > 0, k.burnout > 2.3];
+  const on = [
+    k.air, k.offroad, k.skidding, k.boost > 0, k.burning, k.fall > 0, k.launch > 0, k.burnout > 2.3,
+    k.star > 0, k.frozen > 0, k.drifting !== 0, k.tricking > 0, k.drafting, k.refueling,
+  ];
   const flags = on.reduce((sum, v, i) => sum + (v ? 1 << i : 0), 0);
   const yaw = Math.atan2(Math.sin(k.yaw), Math.cos(k.yaw));
-  return [r2(k.x), r2(k.y), r2(k.z), r3(yaw), r2(k.vx), r2(k.vy), r2(k.vz), r2(k.steer), flags];
+  return [
+    r2(k.x), r2(k.y), r2(k.z), r3(yaw), r2(k.vx), r2(k.vy), r2(k.vz), r2(k.steer),
+    Math.round(Math.max(0, Math.min(100, k.fuel ?? 100))),
+    k.driftTier ?? 0,
+    flags,
+  ];
 }
 
 /** Back to named fields, or null if it isn't a believable kart. */
 export function unpackKart(a) {
   if (!Array.isArray(a) || a.length !== KART_LENGTH) return null;
   if (!a.every((v) => typeof v === 'number' && Math.abs(v) < 5000)) return null;
-  const [x, y, z, yaw, vx, vy, vz, steer, bits] = a;
+  const [x, y, z, yaw, vx, vy, vz, steer, fuel, driftTier, bits] = a;
   if (!Number.isInteger(bits) || bits < 0 || bits >= 1 << FLAGS.length) return null;
   const on = Object.fromEntries(FLAGS.map((f, i) => [f, Boolean(bits & (1 << i))]));
-  return { x, y, z, yaw, vx, vy, vz, steer: Math.max(-1, Math.min(1, steer)), on };
+  return {
+    x, y, z, yaw, vx, vy, vz,
+    steer: Math.max(-1, Math.min(1, steer)),
+    fuel: Math.max(0, Math.min(100, fuel)),
+    driftTier: Math.max(0, Math.min(3, Math.round(driftTier))),
+    on,
+  };
 }
 
 export function packObject(o) {
@@ -60,7 +74,7 @@ export function applyRacer(r, [rank, lap, item, charges, rolling, shield, time, 
   }
 }
 
-/** Boxes that are waiting to come back, as [index, seconds]. */
+/** Boxes/cans that are waiting to come back, as [index, seconds]. */
 export const packBoxes = (boxes) => boxes.flatMap((b, i) => (b.wait > 0 ? [[i, r2(b.wait)]] : []));
 
 export function applyBoxes(boxes, list) {

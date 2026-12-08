@@ -70,6 +70,9 @@ export function buildTrack(def) {
   track.pads = def.boostPads.map((pad) => ({
     ...pad, ...poseAt(track, pad.s * length, pad.lateral), halfWidth: 2, halfLength: 2.5,
   }));
+  track.fuelPads = (def.fuelPads ?? []).map((pad) => ({
+    ...pad, ...poseAt(track, pad.s * length, pad.lateral), halfWidth: 3.4, halfLength: 6.5,
+  }));
   return track;
 }
 
@@ -82,6 +85,9 @@ function buildStraight(def) {
   const track = { ...def, samples: Array.from({ length: count }, (_, i) => at(i)), count, step, length, end: at(count) };
   track.pads = def.boostPads.map((pad) => ({
     ...pad, ...poseAt(track, pad.s * length, pad.lateral), halfWidth: 2, halfLength: 2.5,
+  }));
+  track.fuelPads = (def.fuelPads ?? []).map((pad) => ({
+    ...pad, ...poseAt(track, pad.s * length, pad.lateral), halfWidth: 3.4, halfLength: 6.5,
   }));
   return track;
 }
