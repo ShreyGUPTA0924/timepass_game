@@ -1705,7 +1705,7 @@ async function start() {
   $('copyResults').onclick = async () => {
     const title = $('resultTitle').textContent;
     const best = $('resultBest').textContent;
-    const text = `🏎️ KartHero: ${title}${best ? ` — ${best}` : ''}`;
+    const text = `🏎️ KartHero: ${title}${best ? ` — ${best}` : ''}\nPlay: https://karthero.shreygupta0924.workers.dev`;
     try {
       await navigator.clipboard.writeText(text);
       $('copyResults').textContent = 'Copied!';

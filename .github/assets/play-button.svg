@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 96" width="540" height="96" role="img" aria-label="Play KartHero and Battle Arena Live Now">
+  <defs>
+    <linearGradient id="btnBg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff3b1f"/>
+      <stop offset="50%" stop-color="#ff7a18"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="btnBorder" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffe46b">
+        <animate attributeName="stop-color" values="#ffe46b;#22e6ff;#ffffff;#ffe46b" dur="3.5s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="100%" stop-color="#22e6ff">
+        <animate attributeName="stop-color" values="#22e6ff;#ffffff;#ffe46b;#22e6ff" dur="3.5s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+    <clipPath id="btnClip">
+      <rect x="4" y="4" width="532" height="84" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <!-- 3D bottom shadow -->
+  <rect x="4" y="10" width="532" height="84" rx="22" fill="#7c1d0c"/>
+
+  <!-- Main button body -->
+  <rect x="4" y="4" width="532" height="84" rx="22" fill="url(#btnBg)" stroke="url(#btnBorder)" stroke-width="3.5"/>
+
+  <!-- Animated glossy light sweep -->
+  <g clip-path="url(#btnClip)">
+    <polygon points="-120,0 -50,0 20,96 -50,96" fill="#ffffff" opacity="0.26">
+      <animateTransform attributeName="transform" type="translate" from="0 0" to="760 0" dur="2.6s" repeatCount="indefinite"/>
+    </polygon>
+  </g>
+
+  <!-- Pulsing Play Badge Circle -->
+  <circle cx="58" cy="46" r="24" fill="#16324a" stroke="#ffe46b" stroke-width="2.5"/>
+  <polygon points="51,34 51,58 72,46" fill="#ffe46b">
+    <animateTransform attributeName="transform" type="scale" values="1;1.1;1" additive="sum" dur="1.4s" repeatCount="indefinite"/>
+  </polygon>
+
+  <!-- Main CTA Copy -->
+  <text x="292" y="45" text-anchor="middle" font-family="Trebuchet MS, Segoe UI, sans-serif" font-size="29" font-weight="900" font-style="italic" fill="#ffffff" letter-spacing="1.5">
+    PLAY LIVE NOW
+  </text>
+  <text x="292" y="69" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#fff7d6" letter-spacing="2">
+    RACE MODE × BATTLE ARENA · NO INSTALL
+  </text>
+</svg>
