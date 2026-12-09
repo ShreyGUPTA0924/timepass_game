@@ -4,7 +4,8 @@
 
 <br/>
 
-[![Play Live](https://img.shields.io/badge/PLAY_LIVE-karthero.workers.dev-ff4a1f?style=for-the-badge&logo=cloudflare&logoColor=white)](https://karthero.lydian-fluorine.workers.dev)
+[![Play Solo (GitHub Pages)](https://img.shields.io/badge/PLAY_SOLO-GitHub_Pages-22c55e?style=for-the-badge&logo=github&logoColor=white)](https://shreygupta0924.github.io/timepass_game/)
+[![Deploy to Cloudflare Workers](https://img.shields.io/badge/Deploy_Multiplayer-Cloudflare_Workers-f38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://deploy.workers.cloudflare.com/?url=https://github.com/ShreyGUPTA0924/timepass_game)
 [![CI](https://github.com/ShreyGUPTA0924/timepass_game/actions/workflows/ci.yml/badge.svg)](https://github.com/ShreyGUPTA0924/timepass_game/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/badge/Tests-77_Passing-22c55e?style=for-the-badge&logo=node.js&logoColor=white)](#-testing--verification)
 [![Three.js](https://img.shields.io/badge/3D_Engine-Three.js_0.186-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
@@ -13,7 +14,7 @@
 **Zero-install 3D browser kart racing & vehicular spear combat powered by Three.js and Cloudflare Workers + Durable Objects.**  
 Switch modes anytime from the top bar — race solo against **Time Trial Ghosts**, dominate a **4-Race Cup**, jump into **⚡ Quick Match**, or brawl friends with spears, homing missiles & cannons.
 
-[🚀 Play Live in Browser](https://karthero.lydian-fluorine.workers.dev) · [📖 Controls](#-controls) · [🏗️ Architecture](#️-architecture) · [🛠️ Local Setup](#️-quickstart--deploy)
+[🚀 Play Solo & Arena (GitHub Pages)](https://shreygupta0924.github.io/timepass_game/) · [☁️ 1-Click Multiplayer Deploy](https://deploy.workers.cloudflare.com/?url=https://github.com/ShreyGUPTA0924/timepass_game) · [📖 Controls](#-controls) · [🏗️ Architecture](#️-architecture) · [🛠️ Local Setup](#️-quickstart--deploy)
 
 </div>
 
@@ -110,14 +111,16 @@ npm test      # Runs 77 physics, track, weather, fuel, arena & online tests
 npm run dev   # Starts Cloudflare Workers + Durable Objects locally
 ```
 
-### Deploy Permanently to Your Own Cloudflare Account
+### Deploy Permanently to Cloudflare Workers (Enables Full Multiplayer)
 ```bash
-npx wrangler login
-npm run deploy
+npx wrangler login   # Sign in once to your free Cloudflare account
+npm run deploy       # Publishes permanent *.workers.dev URL + Durable Objects
 ```
 
 > [!TIP]
-> **Automatic GitHub CI/CD:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs `npm test` on every push. To enable automatic Cloudflare Worker deployment via [.github/workflows/deploy.yml](.github/workflows/deploy.yml), add `CLOUDFLARE_API_TOKEN` as a repository Secret and set `ENABLE_CF_DEPLOY=true` in repository Variables.
+> **Two Ways to Play Online Permanently:**
+> 1. **Full Multiplayer (`workers.dev`):** Run `npx wrangler login && npm run deploy` (or add `CLOUDFLARE_API_TOKEN` in **Settings → Secrets and variables → Actions** and set `ENABLE_CF_DEPLOY=true`). Once deployed, replace the Play link above with your permanent `https://karthero.<your-subdomain>.workers.dev` URL.
+> 2. **Static Solo + Battle Arena Mirror (`GitHub Pages`):** In **Settings → Pages → Build and deployment**, set **Source** to **GitHub Actions** so [.github/workflows/pages.yml](.github/workflows/pages.yml) publishes Solo Race, Time Trial Ghosts, 4-Race Cup, and Solo Battle Arena to `https://shreygupta0924.github.io/timepass_game/`.
 
 ---
 

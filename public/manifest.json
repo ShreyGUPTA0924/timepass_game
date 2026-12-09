@@ -2,7 +2,7 @@
   "name": "KartHero + Battle Arena",
   "short_name": "KartHero",
   "description": "Online 3D kart racing and vehicular spear/weapon combat in your browser.",
-  "start_url": "/",
+  "start_url": ".",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#16324a",

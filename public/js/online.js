@@ -16,6 +16,9 @@ export async function createRoom(options = {}) {
     body: JSON.stringify(options),
   });
   if (!response.ok) {
+    if (response.status === 404 || response.status === 405) {
+      throw new Error('Online multiplayer requires Cloudflare Workers (Solo & Arena bots still work here!).');
+    }
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || 'Could not create a room. Try again.');
   }
@@ -29,6 +32,9 @@ export async function quickMatch(options = {}) {
     body: JSON.stringify(options),
   });
   if (!response.ok) {
+    if (response.status === 404 || response.status === 405) {
+      throw new Error('Online Quick Match requires Cloudflare Workers (Solo Race & Battle Arena work right here!).');
+    }
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || 'Matchmaking unavailable. Try Play with friends.');
   }
